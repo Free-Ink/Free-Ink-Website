@@ -8,15 +8,18 @@ export default function RepositoryLayout() {
         domain. You depend on each one by symlink in your <Code>platformio.ini</Code>.
       </Lead>
 
-      <CodeBlock>{`libs/
+      <CodeBlock>{`CMakeLists.txt                 registers the SDK as an ESP-IDF component
+idf/                           Arduino API shim (Arduino.h, SPI.h, Wire.h) for ESP-IDF builds
+libs/
   assets/Icons/                freeink::Icon format + vendored Lucide SVGs + generator
+  assets/ProgressiveJpeg/      progressive (SOF2) JPEG decoder — grayscale rows, PSRAM store
   display/FreeInkDisplay/      facade + EInkDisplay shim + per-controller drivers + LUTs
   hardware/BoardConfig/        board profiles & capability descriptors
   hardware/BoardT5S3/          LilyGo T5 S3 board support (PCA9535 expander, TPS65185 PMIC)
   hardware/BoardPaperS3/       M5 PaperS3 board support (plain-GPIO EPD rails, PMS150G latch)
   hardware/XteinkDetect/       runtime X3/X4 + display-controller detection (bus fingerprint)
-  hardware/InputManager/       buttons + capacitive touch (CHSC6x, GT911)
-  hardware/BatteryMonitor/     ADC / I²C gauge (BQ27220, CW2017) / AXP2101 + M5PM1 PMIC telemetry
+  hardware/InputManager/       buttons + capacitive touch (CHSC6x, GT911, FT6336, GSLX680, CST816S, TMA525C)
+  hardware/BatteryMonitor/     ADC / I²C gauge (BQ27220, CW2017, CW2015) / AXP2101 + M5PM1 PMIC telemetry
   hardware/SDCardManager/      SD storage (SdFat-over-SPI or native SDMMC)
   hardware/UsbMassStorage/     expose the SD card over USB (mass storage or serial)
   hardware/MemoryManager/      on-demand RAM reclaim (cache sinks, pressure watermarks)
@@ -30,7 +33,7 @@ export default function RepositoryLayout() {
   hardware/Microphone/         PDM mic capture (Sticky)
   hardware/Rtc/                PCF8563 / DS3231 real-time clock (Sticky, X3)
   hardware/EnvironmentSensor/  SHT40 temperature + humidity (Sticky)
-  hardware/Imu/                LSM6DS3TR-C 6-axis IMU (Sticky)
+  hardware/Imu/                LSM6DS3TR-C / QMI8658 / BMI270 / SC7A20H motion sensors
   network/SecureNet/           wolfSSL TLS 1.3 client + HTTP shim + resumable fetch (opt-in)
   network/Opds/                OPDS 1.x/2.0 catalog client (browse + download books)
   network/CatalogList/         streaming WebDAV / JSON directory-listing parsers

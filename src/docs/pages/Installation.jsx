@@ -16,7 +16,7 @@ export default function Installation() {
           </A>{' '}
           — a complete, ready-to-copy configuration. It mirrors the toolchain and flags verified
           against the CrossPoint firmware and includes per-device build envs (<Code>xteink</Code>,{' '}
-          <Code>xteink_x4</Code>, <Code>m5paper</Code>, <Code>m5paper_official</Code>, <Code>delink</Code>,{' '}
+          <Code>xteink_x4</Code>, <Code>m5paper</Code>, <Code>m5paper_official</Code>, <Code>silkscreen</Code>,{' '}
           <Code>murphy</Code>, <Code>m5paper_v11</Code>) wired with the right{' '}
           <Code>FREEINK_DEVICE_*</Code> flags.
         </Li>
@@ -73,6 +73,11 @@ export default function Installation() {
         from <Code>libFrameworkArduino.a</Code> before ESP-IDF asks for <Code>app_main</Code>. Change{' '}
         <Code>default</Code> in the path if your env name differs. The CrossPoint sample includes the
         same note.
+      </P>
+
+      <P>
+        Building on ESP-IDF without arduino-esp32? The display and FreeInkUI also build as a plain
+        ESP-IDF component — see <A href="/docs/esp-idf">ESP-IDF component</A>.
       </P>
 
       <Callout title="Picking devices">

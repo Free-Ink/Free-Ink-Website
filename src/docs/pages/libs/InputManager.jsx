@@ -18,14 +18,17 @@ export default function InputManager() {
           ['getState() / getButtonName(i)', 'Raw button bitmask; human name for a button.'],
           ['isDebouncePending() → bool', 'True while a raw state change is still inside the debounce window (a change commits after two matching samples). Slow-polling hosts (a sleep-sliced idle loop) should re-poll quickly while this is set, or a press shorter than the poll period is dropped.'],
           ['isPowerButtonPhysicallyPressed() → bool', 'Raw power-GPIO level, read before any click/hold classification — for a shutdown confirm screen or a wake check. False when the board has no power button.'],
+          ['isAdcLadderPhysicallyPressed() → bool', 'Sample the ADC button ladder directly, without polling touch or changing debounced button state.'],
+          ['setButtonHook(hook) / hasButtonHook() → bool', 'A board hook for buttons that aren’t direct GPIOs (a key behind an I²C IO expander). hasButtonHook() tells a host that some buttons can’t be read as GPIO levels, so a GPIO-interrupt idle wait can’t see them and must keep polling.'],
           ['BTN_BACK, BTN_CONFIRM, BTN_LEFT, BTN_RIGHT, BTN_UP, BTN_DOWN, BTN_POWER', 'Button index constants.'],
         ]}
       />
 
       <H2>Touch</H2>
       <P>
-        Gated by <Code>FREEINK_CAP_TOUCH</Code>; inert on boards without a touch controller. Two
-        controllers are supported — CHSC6x and GT911 (either IRQ-driven or polled per board). The
+        Gated by <Code>FREEINK_CAP_TOUCH</Code>; inert on boards without a touch controller. Six
+        controllers are supported — CHSC6x, GT911, FT6336, GSLX680, CST816S and Parade TMA525C (IRQ-driven
+        or polled per board) — and a build compiles only the drivers its selected devices use. The
         InputManager returns <strong>panel-native</strong> coordinates and the app owns rotation; a
         rotated or mirrored digitizer is corrected SDK-side by the board profile's{' '}
         <Code>TouchConfig</Code> (<Code>swapXY</Code> / <Code>flipX</Code> / <Code>flipY</Code>). See{' '}
@@ -44,6 +47,8 @@ export default function InputManager() {
           ['wasSwipe(float& nxStart, float& nyStart, float& nxEnd, float& nyEnd) → bool', 'Edge: a flick released this frame (contact moved ≥60 px within 700 ms), returning normalized start (touch-down) and end (release) positions. A swipe also raises wasTouchTap(); check wasSwipe() first to disambiguate. The app maps both points and takes the dominant axis for direction.'],
           ['lastTouchHeldMs() → unsigned long', 'Duration of the last touch contact, latched on release — a raw primitive for an app-side tap-vs-long-press policy. 0 with no touch HW.'],
           ['wasHomeKeyPressed() / wasHomeKeyTapped() / wasHomeKeyLongPressed()', 'Edges for the GT911 capacitive home key: raw press, short-press release (the primary “home” action), and a held press past ~700 ms. A home-key press now also counts toward wasTouchActivity(). Always false on controllers without one.'],
+          ['isHomeKeyDown() → bool', 'Level: the home key is held now. A motionless hold produces no new touch frames, so its long-press threshold is timed by update() against the wall clock; keep polling while this is true.'],
+          ['touchWakeIrqPin() → int8_t / touchWakeIrqActiveLow() → bool', 'The touch INT line usable as a light-sleep wake source, or -1. Light sleep can only wake on a GPIO level, so the pin is reported only once the driver has put the controller in a level-hold INT mode (GT911, built with -DFREEINK_GT911_INT_WAKE=1). It is also -1 while the status register can’t be read or cleared, so query it before each sleep rather than caching it, and keep polling when it is -1.'],
           ['capacitivePageButtonMask() → uint32_t', 'Bitmask of the capacitive strip’s virtual page buttons currently held (0 when the board has no touch strip).'],
         ]}
       />
@@ -51,10 +56,15 @@ export default function InputManager() {
       <H2>Multi-touch gestures</H2>
       <P>
         GT911 boards report up to <strong>four</strong> simultaneous contacts, so InputManager derives
-        two-finger gestures on top of the single-contact API. <Code>supportsMultiTouch()</Code> is true
+        two-finger gestures on top of the single-contact API. The EEGO A4's GSLX680 and the Boox Picco's
+        TMA525C (when the panel's GET_SYSINFO confirms multiple contacts) do the same.{' '}
+        <Code>supportsMultiTouch()</Code> is true
         only on those controllers, and <Code>getTouchSnapshot()</Code> hands back the raw contact set
-        (<Code>TouchSnapshot</Code>: a count plus <Code>MultiTouchPoint</Code>s carrying stable GT911
-        track ids). The derived gestures come as edge queries (or matching <Code>pop…</Code> drains for
+        (<Code>TouchSnapshot</Code>: a count plus <Code>MultiTouchPoint</Code>s). Track ids are stable
+        across frames only when <Code>idsStable</Code> is set; coordinate-only frames (a GT911 variant and
+        the GSLX680) expose frame-local slots instead, so don't retain those ids.{' '}
+        <Code>reportedCount</Code> keeps the true on-glass contact count when it exceeds the four stored.
+        The derived gestures come as edge queries (or matching <Code>pop…</Code> drains for
         the background queue):
       </P>
       <ApiTable

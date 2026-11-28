@@ -775,7 +775,7 @@ FreeInk integrates with PlatformIO. Two sample configs in the repository are rea
 
 ## Sample configurations
 
-- [`platformio.sample.ini`](https://github.com/Free-Ink/freeink-sdk/blob/main/platformio.sample.ini) — a complete, ready-to-copy configuration. It mirrors the toolchain and flags verified against the CrossPoint firmware and includes per-device build envs (`xteink`, `xteink_x4`, `m5paper`, `m5paper_official`, `delink`, `murphy`, `m5paper_v11`) wired with the right `FREEINK_DEVICE_*` flags.
+- [`platformio.sample.ini`](https://github.com/Free-Ink/freeink-sdk/blob/main/platformio.sample.ini) — a complete, ready-to-copy configuration. It mirrors the toolchain and flags verified against the CrossPoint firmware and includes per-device build envs (`xteink`, `xteink_x4`, `m5paper`, `m5paper_official`, `silkscreen`, `murphy`, `m5paper_v11`) wired with the right `FREEINK_DEVICE_*` flags.
 - [`platformio.crosspoint.sample.ini`](https://github.com/Free-Ink/freeink-sdk/blob/main/platformio.crosspoint.sample.ini) — mirrors the exact working CrossPoint setup.
 
 ## The minimum: symlinked lib_deps
@@ -817,9 +817,76 @@ If a CrossPoint local override hits a final-link error for undefined `app_main` 
 
 This is a PlatformIO/pioarduino archive-order quirk: Arduino's startup symbols live in `FrameworkArduino/main.cpp.o`, and some local env overrides don't pull that member from `libFrameworkArduino.a` before ESP-IDF asks for `app_main`. Change `default` in the path if your env name differs. The CrossPoint sample includes the same note.
 
+Building on ESP-IDF without arduino-esp32? The display and FreeInkUI also build as a plain ESP-IDF component — see [ESP-IDF component](https://freeink.org/docs/esp-idf).
+
 > **Picking devices**
 >
 > Which devices a binary supports is controlled by `-DFREEINK_DEVICE_*` build flags, and capabilities by `-DFREEINK_CAP_*`. See [Build composition](https://freeink.org/docs/build-composition) for the full flag matrix.
+
+---
+
+# ESP-IDF component
+
+> Build the display and FreeInkUI as an ESP-IDF component, without arduino-esp32.
+
+Group: Getting started · URL: https://freeink.org/docs/esp-idf
+
+FreeInk's display (`FreeInkDisplay` + `BoardConfig`), [FreeInkUI](https://freeink.org/docs/lib-ui) and FreeInkFont's TTF engine build as a plain ESP-IDF component, without arduino-esp32. The SDK sources are not modified: a small shim supplies the slice of the Arduino API they call.
+
+The repo root's `CMakeLists.txt` registers the component, and `idf/` provides `Arduino.h`, `SPI.h` and `Wire.h` backed by `driver/gpio`, `spi_master` and `esp_timer`. Arduino and PlatformIO builds are not affected — they pull `libs/*` through `lib_deps` (see [PlatformIO setup](https://freeink.org/docs/installation)) and never see the shim, whose headers refuse to compile when `ARDUINO` is defined.
+
+## Adding it to a project
+
+Point `EXTRA_COMPONENT_DIRS` at the checkout (or vendor it under `components/`), pick the device before `project()`, and require the component, which is named after the checkout's directory (`freeink-sdk` by default).
+
+```cmake
+# top-level CMakeLists.txt
+cmake_minimum_required(VERSION 3.16)
+list(APPEND EXTRA_COMPONENT_DIRS path/to/freeink-sdk)
+include($ENV{IDF_PATH}/tools/cmake/project.cmake)
+idf_build_set_property(COMPILE_DEFINITIONS "FREEINK_DEVICE_STICKY=1" APPEND)
+idf_build_set_property(CXX_COMPILE_OPTIONS "-std=gnu++2a" APPEND)
+project(my_app)
+```
+
+```cmake
+# main/CMakeLists.txt
+idf_component_register(SRCS "main.cpp" REQUIRES freeink-sdk)
+```
+
+Then use the same API as on Arduino:
+
+```cpp
+#include <EInkDisplay.h>
+#include <FreeInkApp.h>
+#include <FreeInkUIDisplayTarget.h>
+
+EInkDisplay display(0, 0, 0, 0, 0, 0);  // pins come from BoardConfig::ACTIVE
+
+extern "C" void app_main() {
+  BoardConfig::holdPowerRails();
+  display.begin();
+  // ... DisplayTarget + FreeInkApp, render, display.displayBuffer(...)
+}
+```
+
+## sdkconfig
+
+- PSRAM boards need PSRAM on (`CONFIG_SPIRAM=y`, plus `CONFIG_SPIRAM_MODE_OCT=y` on the Sticky's ESP32-S3R8): `display.begin()` puts the framebuffer there.
+- Build with `CONFIG_COMPILER_OPTIMIZATION_PERF=y` and at 240 MHz. ESP-IDF's default `-Og` at 160 MHz makes a FreeInkUI render about twice as slow (Sticky, full 800×480 screen: 421 ms versus 193 ms at `-O2` / 240 MHz).
+
+## What the shim covers
+
+- **SPI** — the panel drives `SPI2_HOST` (Arduino's default bus). If the firmware already initialized that bus (an SD card on the panel's bus, say), FreeInk adds its device to it and holds the bus for each panel transaction. Plane writes go through a 4 KB DMA bounce buffer, so the framebuffer can live in PSRAM.
+- **GPIO and interrupts** — `pinMode`, `digitalRead/Write` and `attachInterrupt` (BUSY-edge refresh waits) via the GPIO ISR service, which FreeInk installs unless the firmware already has.
+- **Serial** — `Serial` and `Serial0` print to the ESP-IDF console.
+- **Fonts** — FreeInkFont's stb_truetype engine (`TtfFont`, `FontChain`) is in the component, and `FreeInkUIRasterFont.h` draws a `FontChain` in a `DisplayTarget` font slot.
+
+> **Not covered yet**
+>
+> `Wire` is declared, not implemented: boards whose display path talks I²C (Paper Mono's PMIC, the Waveshare 3.97″'s AXP2101) compile but fail to link on ESP-IDF. FreeInkFont's FreeType backend, input, battery, SD, audio and the other managers are still Arduino-only.
+
+Validated on the Sticky with ESP-IDF 5.5.2 (`-O2`, 240 MHz): a full refresh in 1.65 s, and a fast refresh in 610 ms of waveform plus about 40 ms of SPI.
 
 ---
 
@@ -882,18 +949,19 @@ A FreeInk build is composed along two axes: the **devices** a binary supports an
 
 ## Devices
 
-`-DFREEINK_DEVICE_<NAME>` declares which hardware the binary supports. Each device pulls in its panel driver, adds its board profile to the runtime registry, and turns on its default capabilities. You can compose any set that shares an MCU family — a build targets exactly one of ESP32-C3, ESP32-S3 or classic ESP32, and mixing families is a compile error.
+`-DFREEINK_DEVICE_<NAME>` declares which hardware the binary supports. Each device pulls in its panel driver, adds its board profile to the runtime registry, and turns on its default capabilities. You can compose any set that shares an MCU family — a build targets exactly one of ESP32-C3, ESP32-C61, ESP32-S3 or classic ESP32, and mixing families is a compile error.
 
 | Pass | Result |
 | --- | --- |
 | `-DFREEINK_DEVICE_X4` | X4 only — links just SSD1677 (tightest) |
 | `-DFREEINK_DEVICE_X3 -DFREEINK_DEVICE_X4` | X3 and X4 in one C3 binary, runtime-selected via `setDisplayX3()` |
-| `-DFREEINK_DEVICE_DELINK` | Silkscreen (S3, SSD1677 + frontlight) |
+| `-DFREEINK_DEVICE_SILKSCREEN` | Silkscreen (S3, SSD1677 + frontlight; the old `FREEINK_DEVICE_DELINK` still works) |
 | `-DFREEINK_DEVICE_M5` | M5 PaperColor (S3, ED2208 + color) |
 | `-DFREEINK_DEVICE_MURPHY` | Murphy M3 (S3, UC8253 + touch + frontlight) |
 | `-DFREEINK_DEVICE_LILYGO` | LilyGo T5 S3 (S3, ED047TC1 raw-parallel EPD via LovyanGFX) |
 | `-DFREEINK_DEVICE_M5PAPER` | M5Paper v1.1 (classic ESP32, IT8951E + GT911 touch) |
-| `-DFREEINK_DEVICE_STICKY` | Sticky (S3, SSD1677 800×480 + GT911 touch + PDM mic + sensor suite) |
+| `-DFREEINK_DEVICE_STICKY` | Sticky (S3, SSD1677 or SSD2677 800×480 + GT911 touch + PDM mic + sensor suite) |
+| `-DFREEINK_DEVICE_E1001` | Seeed reTerminal E1001 (S3, UC8179 7.5″ 800×480, 3 keys) |
 | *(none)* | **compile error** — a build must select at least one device |
 
 Multiple different-pinout devices on one MCU are runtime-selected: `ACTIVE` defaults to a compile-time default and the consumer calls `BoardConfig::selectDevice(...)` after its own detection. For X3/X4, the SDK now ships the canonical detector — [XteinkDetect](https://freeink.org/docs/lib-detect)'s `selectXteinkDevice()` I²C-fingerprints the X3-only peripherals and selects the profile for you.
@@ -915,7 +983,7 @@ Every SDK library compiles cleanly on **all three** MCU families — ESP32-C3, E
 | `FREEINK_CAP_MIC` | PDM microphone capture (Microphone) | on for Sticky |
 | `FREEINK_CAP_RTC` | real-time clock (Rtc: PCF8563 / DS3231) | on for X3 and Sticky |
 | `FREEINK_CAP_TEMP_HUMIDITY` | SHT40 temperature + humidity (EnvironmentSensor) | on for Sticky |
-| `FREEINK_CAP_IMU` | 6-axis IMU (Imu: LSM6DS3TR-C / QMI8658) | on for X3 and Sticky |
+| `FREEINK_CAP_IMU` | 6-axis IMU (Imu: LSM6DS3TR-C / QMI8658 / BMI270) | on for X3 and Sticky |
 | `FREEINK_CAP_NET_TLS13` | wolfSSL TLS 1.3 (≡ `FREEINK_NET_WOLFSSL`) | off |
 | `FREEINK_CAP_BLE_HID_HOST` | BLE HID host ([BleKeyboardHost](https://freeink.org/docs/lib-ble); add a NimBLE `lib_dep`, ESP32-C3/S3 only) | off |
 
@@ -929,14 +997,14 @@ Every SDK library compiles cleanly on **all three** MCU families — ESP32-C3, E
 | `-DFREEINK_M5_OFFICIAL=1` | M5 PaperColor only: use the M5Unified + M5GFX vendor backend instead of the native ED2208 driver (M5GFX owns the bus) |
 | `-DFREEINK_M5_DARK_FAST_REFRESH=1` | M5 PaperColor only: render a dark, inverted UI on fast (interrupted) refreshes — the upstream community-SDK "dark hack" (logical white written as controller black). Default `0` keeps the native light "paper" UI, where the cut-off waveform leaves logical-white pixels yellow. Complete waveforms stay truthful either way |
 | `-DEINK_DISPLAY_SINGLE_BUFFER_MODE=1` | single framebuffer (uses controller RAM as the previous frame) |
-| `-DFREEINK_FB_PSRAM=1` | place the facade framebuffer(s) in PSRAM heap (`MALLOC_CAP_SPIRAM`, allocated in `begin()`) instead of static DRAM `.bss`; auto-on for M5Paper, off everywhere else. Needs `-DBOARD_HAS_PSRAM` |
+| `-DFREEINK_FB_PSRAM=1` | place the facade framebuffer(s) in PSRAM heap (`MALLOC_CAP_SPIRAM`, allocated in `begin()`) instead of static DRAM `.bss`; on by default for every build with PSRAM (`-DBOARD_HAS_PSRAM`), with a fallback to internal DRAM |
 | `-DFREEINK_NET_WOLFSSL=1` | enable the wolfSSL TLS 1.3 transport in `SecureNet` |
 
 Panel **orientation / mirroring is per-board data, not a flag**: set `BoardProfile.orientation` to `NO_FLIP`, `MIRROR_X`, `MIRROR_Y` or `ROTATE_180`. The SSD1677 driver applies it in hardware (mirrorX via RAM column addressing, mirrorY via gate scan). 90° / 270° need a software transpose and are a follow-up. See [Adding a device](https://freeink.org/docs/adding-a-device).
 
 **Power-enable rails and the I²C bus are board data too.** A profile can name an active-high `powerEnable` GPIO for the panel (`DisplayPins`), the SD card rail (`SdPins`), the touch controller (`TouchConfig`) or the mic (`MicConfig`); the SDK raises each at `begin()` with a settle delay, and a profile that leaves it unassigned just skips it. On multi-bus SoCs (ESP32-S3), a profile picks `Wire` vs `Wire1` per peripheral via an `i2cBus` field, so the Sticky keeps its touch controller and its sensor cluster on separate physical buses. None of this is a build flag — it's data in [BoardConfig](https://freeink.org/docs/lib-board).
 
-**Framebuffer placement.** The facade's framebuffer(s) sit in static DRAM `.bss` by default — fastest, and the panel sizes fit comfortably on the C3/S3 parts (the largest, 960×540, is ~63 KB). M5Paper v1.1 is the exception: the classic ESP32 shares its ~300 KB of DRAM with the IDF/WiFi stacks, so that 63 KB framebuffer overflows internal RAM. `FREEINK_FB_PSRAM` defaults on there and heap-allocates the framebuffer in PSRAM once, in `begin()`, with a DRAM fallback. DRAM is faster than cache-backed PSRAM and the buffer is touched heavily during composition, so it stays off elsewhere — but any DRAM-tight build (e.g. a feature-heavy LilyGo T5 S3) can opt in with `-DFREEINK_FB_PSRAM=1`.
+**Framebuffer placement.** On boards without PSRAM the facade's framebuffer(s) sit in static DRAM `.bss` (the largest panel, 960×540, is ~63 KB). On every build with PSRAM (`-DBOARD_HAS_PSRAM`, and always on M5Paper v1.1, Paper Mono and Picco), `FREEINK_FB_PSRAM` defaults on and heap-allocates the framebuffer in PSRAM once, in `begin()`, falling back to internal DRAM when PSRAM is unavailable. That keeps DRAM-tight builds from failing the allocation — M5Paper's 63 KB framebuffer doesn't fit in the classic ESP32's internal DRAM alongside the firmware at all. Pass `-DFREEINK_FB_PSRAM=0` to keep it in DRAM.
 
 > **One binary, two devices**
 >
@@ -957,8 +1025,8 @@ FreeInk ships drivers and board profiles for the following devices. Related boar
 | Device | MCU | Controller | Panel |
 | --- | --- | --- | --- |
 | Xteink X4 | ESP32-C3 | SSD1677 | 800×480 B/W + 4-level gray |
-| Xteink X4 Pro | ESP32-S3 | SSD1677 / UC8179 | 800×480 B/W, GT911 touch, warm/cool frontlight, PCF8563 RTC, CW2017 gauge, SDMMC SD, USB MSC |
-| Xteink X4 Classic | ESP32-S3 | SSD1677 / UC8179 | 800×480 B/W, 7 discrete keys (no touch), CW2017 gauge, BM8563 RTC, QMI8658 IMU, SDMMC SD |
+| Xteink X4 Pro | ESP32-S3 | SSD1677 / UC8179 / UC8279 | 800×480 B/W, GT911 touch, warm/cool frontlight, PCF8563 RTC, CW2017 gauge, SDMMC SD, USB MSC |
+| Xteink X4 Classic | ESP32-S3 | SSD1677 / UC8179 / UC8279 | 800×480 B/W, 7 discrete keys (no touch), CW2017 gauge, BM8563 RTC, QMI8658 IMU, SDMMC SD |
 | Xteink X3 | ESP32-C3 | UC8253 / UC8279 | 792×528 B/W + 4-level gray, BQ27220 I²C gauge, DS3231 RTC, QMI8658 IMU |
 | Silkscreen | ESP32-S3 | SSD1677 | 800×480 B/W + gray, frontlight, SDMMC SD |
 | M5Stack PaperColor | ESP32-S3 | ED2208 | 400×600 Spectra-6 color, built-in speaker (ES8311 + AW8737A amp), 2× RGB LEDs |
@@ -966,38 +1034,43 @@ FreeInk ships drivers and board profiles for the following devices. Related boar
 | Murphy M4 | ESP32-S3 | SSD1677 | 800×480 B/W, FT6336U touch, 5-key nav, warm/cool frontlight, SDMMC SD, ADC battery |
 | LilyGo T5 S3 | ESP32-S3 | ED047TC1 (raw parallel) | 960×540 16-gray, GT911 touch, backlight, I²C gauge |
 | M5Paper v1.1 | ESP32 (classic) | IT8951E | 540×960 16-gray ED047TC1, GT911 touch, GPIO35 ADC battery |
-| Sticky | ESP32-S3 | SSD1677 | 3.97" 800×480 B/W, GT911 touch, PDM mic, RTC + temp/humidity + IMU, BQ27220 gauge, buzzer |
-| M5 Paper Mono | ESP32-S3 | SSD1677 | 800×480 B/W + 3-gray, FT6336 touch, frontlight, PDM mic, buzzer, RGB LED, RX8130 RTC, SDMMC SD |
+| Sticky | ESP32-S3 | SSD1677 / SSD2677 | 3.97" 800×480 B/W + 4-gray, GT911 touch, PDM mic, RTC + temp/humidity + IMU, BQ27220 gauge, buzzer |
+| M5 Paper Mono | ESP32-S3 | SSD1677 | 800×480 B/W + 3-gray, FT6336 touch, frontlight, PDM mic, buzzer, RGB LED, RX8130 RTC, BMI270 IMU, SDMMC SD |
 | M5 PaperS3 | ESP32-S3 | ED047TC1 (raw parallel) | 4.7" 960×540 16-gray, GT911 touch-only, buzzer, BM8563 RTC, SPI SD |
-| EEGO A4 | ESP32-S3 | UC8279C | 768×552 4-gray, GSLX680 touch, LM3630A warm/cool frontlight, PCF8563 RTC, ADC battery, SPI SD |
+| EEGO A4 | ESP32-S3 | UC8279C | 768×552 4-gray, GSLX680 multi-touch, LM3630A warm/cool frontlight, PCF8563 RTC, CW2015 gauge or ADC battery, SPI SD |
+| Seeed reTerminal E1001 | ESP32-S3 | UC8179 | 7.5" 800×480 B/W, 3 keys (no touch), PCF8563 RTC, ADC battery, SPI SD |
 | Waveshare 3.97" | ESP32-S3 | SSD1677 | 800×480 B/W, AXP2101 PMIC (battery + power), PCF85063 RTC, QMI8658 IMU, SDMMC SD |
 | OnePage | ESP32-C61 | SSD1677 | 800×480 B/W, ADC-ladder + side keys (no touch), ADC battery, SPI SD |
 | Metalio E-Ink 4 | ESP32-S3 | SSD1677 | 800×480 B/W, CST816S touch, BQ27220 gauge, PCF8563 RTC, SC7A20H IMU, vendor audio + mic module, haptics, 4G modem, SDMMC SD |
-| Boox Picco | ESP32-S3 | SSD1677 / SSD2677 | 800×480 B/W + 4-gray, TMA525C touch, warm/cool I²C frontlight, ADC battery + SGM41562 charger, PCF8563 RTC, QMI8658 IMU, SDMMC SD |
+| Boox Picco | ESP32-S3 | SSD1677 / SSD2677 | 800×480 B/W + 4-gray, TMA525C multi-touch, warm/cool I²C frontlight, ADC battery + SGM41562 charger, PCF8563 RTC, QMI8658 IMU, SDMMC SD |
 
-X3 and X4 share the ESP32-C3 and a pinout, so a single firmware binary drives both — it carries both board profiles (`XTEINK_X4` and `XTEINK_X3`) and picks one at runtime via `setDisplayX3()`, which swaps the active profile and driver. Distinct-MCU boards build their own binary, selected with a board macro. A build targets exactly one of **four MCU families** — ESP32-C3 (X3/X4), ESP32-C61 (OnePage), ESP32-S3 (X4 Pro, X4 Classic, Silkscreen, PaperColor, Murphy M3/M4, LilyGo, Sticky, Paper Mono, PaperS3, EEGO A4, Waveshare 3.97″, Metalio E-Ink 4, Boox Picco) or classic ESP32 (M5Paper v1.1) — and `BoardConfig` rejects mixing families at compile time.
+X3 and X4 share the ESP32-C3 and a pinout, so a single firmware binary drives both — it carries both board profiles (`XTEINK_X4` and `XTEINK_X3`) and picks one at runtime via `setDisplayX3()`, which swaps the active profile and driver. Distinct-MCU boards build their own binary, selected with a board macro. A build targets exactly one of **four MCU families** — ESP32-C3 (X3/X4), ESP32-C61 (OnePage), ESP32-S3 (X4 Pro, X4 Classic, Silkscreen, PaperColor, Murphy M3/M4, LilyGo, Sticky, Paper Mono, PaperS3, EEGO A4, Waveshare 3.97″, Metalio E-Ink 4, Boox Picco, reTerminal E1001) or classic ESP32 (M5Paper v1.1) — and `BoardConfig` rejects mixing families at compile time.
 
-The **Xteink X4 Pro** is a distinct ESP32-S3 device, not the C3 X4 — its own `XTEINK_X4_PRO` profile (16 MB flash, 8 MB PSRAM), built with `-DFREEINK_DEVICE_X4PRO=1`. It reuses the X4's 800×480 SSD1677 panel and OTP waveform, and adds GT911 touch, a dual warm/cool frontlight, a PCF8563-compatible RTC, a CW2017 fuel gauge, native 1-bit SDMMC storage, and host transfer over USB — as mass storage (with `hostSuspended()` so the app can end a session on host sleep or cable pull) or a serial transport. The panel controller **varies by production batch** — original units carry the SSD1677, newer ones a UC8179 (an UltraChip part on the same glass and pinout) — so the firmware fingerprints the live display bus at boot and promotes to the matching driver via [XteinkDetect](https://freeink.org/docs/lib-detect)'s `applyXteinkDisplayController()` before `begin()`.
+The **Xteink X4 Pro** is a distinct ESP32-S3 device, not the C3 X4 — its own `XTEINK_X4_PRO` profile (16 MB flash, 8 MB PSRAM), built with `-DFREEINK_DEVICE_X4PRO=1`. It reuses the X4's 800×480 SSD1677 panel and OTP waveform, and adds GT911 touch, a dual warm/cool frontlight, a PCF8563-compatible RTC, a CW2017 fuel gauge, native 1-bit SDMMC storage, and host transfer over USB — as mass storage (with `hostSuspended()` so the app can end a session on host sleep or cable pull) or a serial transport. The panel controller **varies by production batch** — original units carry the SSD1677, newer ones a UC8179 or UC8279 (UltraChip parts on the same glass and pinout) — so the firmware fingerprints the live display bus at boot and promotes to the matching driver via [XteinkDetect](https://freeink.org/docs/lib-detect)'s `applyXteinkDisplayController()` before `begin()`.
 
 The **Xteink X4 Classic** (X4C, `-DFREEINK_DEVICE_X4CLASSIC`) shares the X4 Pro's ESP32-S3 board and 800×480 SSD1677 glass — with the same runtime UC8179/UC8279 controller probe — but **drops the GT911 touch and the warm/cool frontlight**, repurposing those GPIOs as four extra discrete keys. It's an all-button reader: two side page keys plus a four-key bottom cluster and a power button, so the UI renders side-bezel button hints exactly like the C3 X4/X3. CW2017 gauge, BM8563 RTC, QMI8658 IMU and 1-bit SDMMC storage carry over from the Pro. The profile was recovered from a stock flash dump; a couple of pins are still pending bench confirmation.
 
-The **M5Stack Paper Mono** (PaperS3) is an ESP32-S3 board on the same 800×480 SSD1677 glass, built with `-DFREEINK_DEVICE_PAPERMONO=1`. Its own `PaperMonoDriver` runs **host-authored 111-byte LUTs** instead of the stock OTP set: binary UI and Fast reader paints use the panel's non-flashing internal waveform, while balanced book pages get a single target-coded W/G/B **3-gray** activation with a white-biased per-page top-up that erases a little residue on every turn rather than letting ghosts accumulate. On-board an `M5IOE1` I²C IO expander and an `M5PM1` PMIC switch the EPD, frontlight (AW9967 boost driver) and microSD rails, so those GPIO fields stay unassigned and a consumer board-support library (`PaperMonoBoard.h` / `M5Ioe1.h`) supplies the power hooks. FT6336 capacitive touch, a PDM mic, a passive buzzer, a discrete RGB LED, an RX8130 RTC and native SDMMC storage round out the profile.
+The **M5Stack Paper Mono** (PaperS3) is an ESP32-S3 board on the same 800×480 SSD1677 glass, built with `-DFREEINK_DEVICE_PAPERMONO=1`. Its own `PaperMonoDriver` runs **host-authored 111-byte LUTs** instead of the stock OTP set: binary UI and Fast reader paints use the panel's non-flashing internal waveform, while balanced book pages get a single target-coded W/G/B **3-gray** activation with a white-biased per-page top-up that erases a little residue on every turn rather than letting ghosts accumulate. On-board an `M5IOE1` I²C IO expander and an `M5PM1` PMIC switch the EPD, frontlight (AW9967 boost driver) and microSD rails, so those GPIO fields stay unassigned and a consumer board-support library (`PaperMonoBoard.h` / `M5Ioe1.h`) supplies the power hooks. FT6336 capacitive touch, a PDM mic, a passive buzzer, a discrete RGB LED, an RX8130 RTC, a **BMI270** IMU (through [Imu](https://freeink.org/docs/lib-imu)) and native SDMMC storage round out the profile.
 
 Silkscreen reuses the X4's SSD1677 panel on an ESP32-S3, adding a warm/cool frontlight and **native 4-bit SDMMC storage**. SdFat can't drive SDIO, so FreeInk mounts a volume on an esp-idf SDMMC block device (auto-enabled via `FREEINK_SD_SDMMC`) — see [Build composition](https://freeink.org/docs/build-composition). Its panel orientation is set in the board profile rather than at compile time, so an upside-down PCB just sets `ROTATE_180` and the driver mirrors in hardware.
 
 The **LilyGo T5 S3** is a different display class: its ED047TC1 is a raw 960×540 16-gray parallel EPD with no on-glass controller, so FreeInk drives it through **LovyanGFX's `Panel_EPD`** (bundled in `m5stack/M5GFX`) rather than emitting raw SPI. The `LgfxEpdDriver` reports `usesExternalBus()` and holds an 8-bit grayscale canvas in PSRAM; the B/W and 16-gray paths both push that sprite at the requested waveform. The `BoardConfig::LILYGO_T5S3` profile carries its geometry, GT911 touch, PWM backlight and BQ27220/BQ25896 I²C battery gauge. A dedicated `BoardT5S3` support library now fills the board-level gaps — it drives the PCA9535 I²C IO expander (the user button) and the TPS65185 EPD PMIC, exposes mutex-guarded I²C access, and supplies the board-injected `LgfxEpdConfig` + power hooks. See [Adding a device](https://freeink.org/docs/adding-a-device) for the external-library driver pattern.
 
-The **Murphy M3** (CrowPanel 3.7″) pairs its UC8253 with a 90° hardware rotation: the controller is a 240×416 portrait panel held landscape, so the facade owns a 416×240 framebuffer and the `Uc8253MurphyDriver` rotates each plane into controller RAM on write. It loads dual waveform banks — a full 3-phase (ghost-clearing) LUT and a destination-drive-only fast LUT — and promotes a fast refresh to a full one every few refreshes to keep ghosting in check. CHSC6x touch, a PWM frontlight, an ES8388-compatible I2S audio codec (driven by [AudioManager](https://freeink.org/docs/lib-audio)) and a battery ADC on GPIO9 (read through [BatteryMonitor](https://freeink.org/docs/lib-battery)) round out the board.
+The **Murphy M3** (CrowPanel 3.7″) pairs its UC8253 with a 90° hardware rotation: the controller is a 240×416 portrait panel held landscape, so the facade owns a 416×240 framebuffer and the `Uc8253MurphyDriver` rotates each plane into controller RAM on write. It loads dual waveform banks — a full 3-phase (ghost-clearing) LUT and a destination-drive-only fast LUT — and promotes a fast refresh to a full one every few refreshes to keep ghosting in check. The panel stores no gray waveforms, but building with `-DFREEINK_MURPHY_GRAY=1` adds an opt-in **four-level gray** bank: gray pixels are drawn black and then lifted by one short net-zero nudge. CHSC6x touch, a PWM frontlight, an ES8388-compatible I2S audio codec (driven by [AudioManager](https://freeink.org/docs/lib-audio)) and a battery ADC on GPIO9 (read through [BatteryMonitor](https://freeink.org/docs/lib-battery)) round out the board.
 
 The **Murphy M4** is a larger ESP32-S3 sibling of the M3: it drops the small UC8253 for the X4-class **SSD1677** on a 800×480 GDEQ0426T82 panel (landscape glass mounted in a portrait housing; a software rotation is pending). It swaps the M3's CHSC6x for **FT6336U** capacitive touch, keeps a five-key nav cluster, and adds a **dual warm/cool frontlight** plus native 4-bit SDMMC storage, with battery read off an ADC divider. There's no audio codec on this one — the buzzer/codec fields stay unassigned.
 
 The **M5Paper v1.1** is FreeInk's first **classic ESP32** target — a third MCU family alongside the C3 and S3 boards. Its 540×960 16-gray ED047TC1 sits behind an on-glass **IT8951E** controller, so FreeInk drives it with a **hand-rolled IT8951 driver** (`It8951Driver`) that owns its own SPI bus (`usesExternalBus()`). It loads frames by packing the 1-bpp framebuffer into the IT8951's 4-bpp image buffer on the fly and auto-rotates the landscape framebuffer onto the portrait panel. It drives the controller's native waveform modes — `GC16` for a full clearing refresh, `DU` for fast B/W page turns, and `DU4` for 4-level grayscale updates without a full-area flash — and the full anti-aliased grayscale path runs here too, reconstructing the base plus LSB/MSB planes into the IT8951's native 16-level format. A configurable `ghostClearInterval` periodically promotes a differential (DU/DU4) refresh to a GC16 clear, so residue doesn't accumulate during navigation without any firmware intervention. GT911 touch and a GPIO35 ADC battery read complete the board. Its only physical buttons are a 3-position rotary wheel: the two sides map to `BTN_UP` / `BTN_DOWN` for page navigation and the push is `BTN_CONFIRM`, which doubles as the power/wake button (it sits on an RTC GPIO, so it drives the `ext1` deep-sleep wakeup). Back/Left/Right come from the touch panel.
 
-The **M5Stack PaperS3** is the S3 successor to the M5Paper v1.1: the same 960×540 16-gray ED047TC1 glass but with **no IT8951** — the S3 drives the panel directly over the 8-bit parallel bus, the same display class as the LilyGo T5 S3, so it shares the `LgfxEpd` driver ([LovyanGFX](https://freeink.org/docs/adding-a-device) `Panel_EPD` via `m5stack/M5GFX`). Unlike the LilyGo there's no PMIC or IO expander — the EPD rails are plain GPIOs that `Bus_EPD`'s stock power sequence drives itself, so the `BoardPaperS3` support library carries real pins and no power hooks. There are **no firmware-readable buttons**: the single side button feeds a PMS150G power-latch chip, so all navigation is **GT911 touch** (tap zones and gestures are firmware policy), and power-off pulses a GPIO rather than releasing a latch. A BM8563 RTC (whose alarm line wakes the latch), an ADC battery read and a LEDC buzzer round it out; the on-board BMI270 IMU isn't a supported `ImuType` yet, so it's left out of the profile.
+The **M5Stack PaperS3** is the S3 successor to the M5Paper v1.1: the same 960×540 16-gray ED047TC1 glass but with **no IT8951** — the S3 drives the panel directly over the 8-bit parallel bus, the same display class as the LilyGo T5 S3, so it shares the `LgfxEpd` driver ([LovyanGFX](https://freeink.org/docs/adding-a-device) `Panel_EPD` via `m5stack/M5GFX`). Unlike the LilyGo there's no PMIC or IO expander — the EPD rails are plain GPIOs that `Bus_EPD`'s stock power sequence drives itself, so the `BoardPaperS3` support library carries real pins and no power hooks. There are **no firmware-readable buttons**: the single side button feeds a PMS150G power-latch chip, so all navigation is **GT911 touch** (tap zones and gestures are firmware policy), and power-off pulses a GPIO rather than releasing a latch. A BM8563 RTC (whose alarm line wakes the latch), an ADC battery read and a LEDC buzzer round it out; the on-board BMI270 IMU isn't wired into this profile yet.
 
-The **Sticky** (Seeed) reuses the X4-class **SSD1677** driver for its 3.97″ 800×480 B/W panel (its 24-pin FPC needs vendor full/fast update sequences and border tracking, supplied as driver config), with GT911 touch. Beyond the display it carries a whole peripheral suite, each behind its own opt-in library: a **PDM microphone** ([Microphone](https://freeink.org/docs/lib-mic)), a **PCF8563 RTC** ([Rtc](https://freeink.org/docs/lib-rtc)), an **SHT40** temperature/humidity sensor ([EnvironmentSensor](https://freeink.org/docs/lib-env)), an **LSM6DS3TR-C** 6-axis IMU ([Imu](https://freeink.org/docs/lib-imu)), a **BQ27220** I²C fuel gauge ([BatteryMonitor](https://freeink.org/docs/lib-battery)), a LEDC **buzzer** ([Buzzer](https://freeink.org/docs/lib-buzzer)), and an SPI MicroSD that shares the display bus. It is the SDK's first **multi-bus I²C** board: the GT911 touch controller sits on `Wire`, while the gauge and the whole sensor cluster share `Wire1`, kept apart so neither stalls the other. Power-enable GPIOs gate the panel, touch controller, SD rail and mic rail independently (the board profile names each pin; the SDK raises them at `begin()`). Its GT911 is mounted rotated, corrected SDK-side by the touch profile's `swapXY` / `flipX` / `flipY` flags.
+The **Sticky** (Seeed) reuses the X4-class **SSD1677** driver for its 3.97″ 800×480 B/W panel (its 24-pin FPC needs vendor full/fast update sequences and border tracking, supplied as driver config), with GT911 touch. **Newer units carry an SSD2677** instead: the driver detects it at boot and runs it from the panel's OTP waveforms, adding **four-level grayscale** for images (absolute planes, no base pass) and a one-pass text anti-aliasing overlay on reader pages. Beyond the display it carries a whole peripheral suite, each behind its own opt-in library: a **PDM microphone** ([Microphone](https://freeink.org/docs/lib-mic)), a **PCF8563 RTC** ([Rtc](https://freeink.org/docs/lib-rtc)), an **SHT40** temperature/humidity sensor ([EnvironmentSensor](https://freeink.org/docs/lib-env)), an **LSM6DS3TR-C** 6-axis IMU ([Imu](https://freeink.org/docs/lib-imu)), a **BQ27220** I²C fuel gauge ([BatteryMonitor](https://freeink.org/docs/lib-battery)), a LEDC **buzzer** ([Buzzer](https://freeink.org/docs/lib-buzzer)), and an SPI MicroSD that shares the display bus. It is the SDK's first **multi-bus I²C** board: the GT911 touch controller sits on `Wire`, while the gauge and the whole sensor cluster share `Wire1`, kept apart so neither stalls the other. Power-enable GPIOs gate the panel, touch controller, SD rail and mic rail independently (the board profile names each pin; the SDK raises them at `begin()`). Its GT911 is mounted rotated, corrected SDK-side by the touch profile's `swapXY` / `flipX` / `flipY` flags.
 
-The **EEGO Reader A4** (`-DFREEINK_DEVICE_EEGO_A4`) is an ESP32-S3 reader on a 768×552 4-level-gray **UC8279C** panel — a KW-family sibling of the UC8279 X4 driver — with a **GSLX680** capacitive digitizer (its calibration firmware is uploaded at boot). Its standout is the frontlight: rather than PWM, it drives an **LM3630A over I²C** for warm/cool control, and the backlight is optional per unit, so [FrontlightManager](https://freeink.org/docs/lib-frontlight) probes for it at runtime. A PCF8563 RTC, an ADC battery read and a dedicated SPI SD bus complete it; the profile is reverse-engineered from stock firmware and still pending hardware validation.
+The **EEGO Reader A4** (`-DFREEINK_DEVICE_EEGO_A4`) is an ESP32-S3 reader on a 768×552 4-level-gray **UC8279C** panel — a KW-family sibling of the UC8279 X4 driver — with a **GSLX680** capacitive digitizer (its calibration firmware is uploaded by a background task at boot, and it reports multi-touch contacts). Its standout is the frontlight: rather than PWM, it drives an **LM3630A over I²C** for warm/cool control, and the backlight is optional per unit, so [FrontlightManager](https://freeink.org/docs/lib-frontlight) probes for it at runtime and also honors the stock firmware's list of unlit units (matched by the factory UID, `readEegoA4Uid()`). Battery state comes from a **CW2015** fuel gauge where one answers on the I²C bus, with the ADC pin as the fallback. A PCF8563 RTC and a dedicated SPI SD bus complete it.
+
+The A4's driver follows the stock firmware's refresh model. Anti-aliased book pages use its reader **"Gray3"** path: the B/W base and its gray mask go out as one frame in a single refresh, with white, one gray and black (`setOverlayFullTone(true)` asks for both gray levels at the cost of a short second pass). Full images run the stock four-gray waveform after a pre-clear. The panel stays powered between page turns and `controllerIdle()` powers it off 500 ms after the last refresh, keeping controller RAM so the next paint is still a differential update. A host can also run its own work while a page-turn waveform drives the panel through `setRefreshIdleHook()` (see [EInkDisplay](https://freeink.org/docs/lib-display)). Parts of the profile are validated on retail units; multi-finger reports and the CW2015 upload path still need checking on hardware.
+
+The **Seeed reTerminal E1001** (`-DFREEINK_DEVICE_E1001`) is an ESP32-S3 board (8 MB PSRAM, 32 MB flash) behind a 7.5″ 800×480 B/W panel with a **UC8179** controller. It gets its own compact `Uc8179E1001Driver` rather than a config for the X4-family UC8179 driver: a full refresh (about 1.6 s) uses the panel's OTP waveform, and a fast refresh finds the changed rows and columns and updates only that window (about 870 ms; `uc8179E1001SetFastWaveform(true)` loads a shorter register waveform at about 770 ms that can leave faint traces). It is single-buffer and B/W only. Three keys handle navigation (no touch, no frontlight), with an SPI MicroSD that shares the display bus, a PCF8563 RTC and an ADC battery read. The pinout was confirmed on retail units and runs in shipping firmware. The on-board SHT40 and the charger aren't wired into the SDK yet.
 
 The **Waveshare ESP32-S3-ePaper-3.97** (`-DFREEINK_DEVICE_WS397`) runs the same 800×480 SSD1677 panel and vendor waveforms as the Sticky, but hangs its power and battery off an **AXP2101 PMIC** — a new [BatteryMonitor](https://freeink.org/docs/lib-battery) gauge backend that reports state of charge straight from the PMIC and also owns the EPD rail (the panel stays dark until the PMIC's ALDO3 output is enabled). A PCF85063 RTC and a QMI8658 IMU share the PMIC's I²C bus, storage is 4-bit SDMMC, and it's been confirmed reading an EPUB end-to-end on real hardware.
 
@@ -1005,7 +1078,7 @@ The **OnePage** (`-DFREEINK_DEVICE_ONEPAGE`) is FreeInk's first **ESP32-C61** bo
 
 The **Metalio E-Ink 4** (`-DFREEINK_DEVICE_METALIO_EINK4`) is the most feature-dense board yet: an ESP32-S3 on the 800×480 SSD1677 panel with CST816S touch, a BQ27220 gauge, a PCF8563 RTC and an SC7A20H IMU, plus three things no other profile carries — a **vibration motor** ([HapticManager](https://freeink.org/docs/lib-haptic)), a **vendor audio + microphone module** driven over I²S with a UART control channel ([AudioManager](https://freeink.org/docs/lib-audio) / [Microphone](https://freeink.org/docs/lib-mic)), and an always-on **NT26 4G/LTE modem** on a framed UART link. Buttons are digital (a BOOT confirm key plus volume ± through a TCA9555 expander). The whole profile is reverse-engineered and **pending hardware validation** — grayscale is unconfirmed, so it ships B/W-only for now.
 
-The **Boox Picco** (BOOX Tiles, `-DFREEINK_DEVICE_PICCO`) is an ESP32-S3 reader whose controller is resolved at boot: the driver probes the panel and selects **SSD1677** or, for the SE0400NQW47 glass, **SSD2677**, each with its own custom LUTs, over the same 800×480 panel with 4-level grayscale. It carries a Parade TMA525C capacitive digitizer (with a deep-sleep power-down sequence), a dual warm/cool **I²C** frontlight (PiccoDualLed), an ADC battery read paired with an **SGM41562** charger IC, a PCF8563 RTC and a QMI8658 IMU on the shared bus, and 4-bit SDMMC storage. The profile is reverse-engineered from retail firmware and still pending hardware validation — touch coordinate offsets and the panel orientation in particular.
+The **Boox Picco** (BOOX Tiles, `-DFREEINK_DEVICE_PICCO`) is an ESP32-S3 reader whose controller is resolved at boot: the driver probes the panel and selects **SSD1677** or, for the SE0400NQW47 glass, **SSD2677**, each with its own custom LUTs, over the same 800×480 panel with 4-level grayscale. It carries a Parade TMA525C capacitive digitizer (with a deep-sleep power-down sequence, and multi-touch when the panel's GET_SYSINFO confirms at least two contacts), a dual warm/cool **I²C** frontlight (PiccoDualLed), an ADC battery read paired with an **SGM41562** charger IC, a PCF8563 RTC and a QMI8658 IMU on the shared bus, and 4-bit SDMMC storage. Reader pages get one-pass text anti-aliasing with separate UI and reader waveforms (`setReaderRefresh()`), and `powerOffBetweenFrames()` powers down the panel's analog circuitry between pages without losing controller RAM. The profile is reverse-engineered from retail firmware and still pending hardware validation — touch coordinate offsets and the panel orientation in particular.
 
 ## M5Stack PaperColor refresh behavior
 
@@ -1037,11 +1110,11 @@ The same PMIC also reports power telemetry, which [BatteryMonitor](https://freei
 Touch is implemented for six controllers (gated by `FREEINK_CAP_TOUCH`, and only the drivers the selected devices actually use are compiled in):
 
 - **CHSC6x** (Murphy M3) — IRQ-driven, ported from the upstream driver.
-- **GT911** (X4 Pro, LilyGo T5 S3, M5Paper v1.1, PaperS3 and Sticky) — raw register reads plus the reset/address dance; LilyGo runs it in IRQ mode, the others poll. Its capacitive home key is surfaced via `wasHomeKeyPressed()`. On the button-less PaperS3 it's the *only* input, so paging and navigation come entirely from tap zones and gestures. GT911 also reports up to four simultaneous contacts, so it backs the [multi-touch pinch / spread / rotation gestures](https://freeink.org/docs/lib-input).
+- **GT911** (X4 Pro, LilyGo T5 S3, M5Paper v1.1, PaperS3 and Sticky) — raw register reads plus the reset/address dance; LilyGo runs it in IRQ mode, the others poll. Its capacitive home key is surfaced via `wasHomeKeyPressed()`. On the button-less PaperS3 it's the *only* input, so paging and navigation come entirely from tap zones and gestures. GT911 also reports up to four simultaneous contacts, so it backs the [multi-touch pinch / spread / rotation gestures](https://freeink.org/docs/lib-input). Building with `-DFREEINK_GT911_INT_WAKE=1` puts its INT line in a level-hold mode so a touch can wake the host from light sleep.
 - **FT6336 / FT6336U** (M5 Paper Mono, Murphy M4) — register-compatible with the FT5x06 family, with init retry for a slow power-up. It reports a portrait frame, so the profile swaps it into the panel-native landscape frame and flips to follow the mounted display.
-- **GSLX680** (EEGO A4) — a Silead digitizer whose calibration firmware the SDK uploads at boot; it reports panel-native coordinates and carries a capacitive home key.
+- **GSLX680** (EEGO A4) — a Silead digitizer whose calibration firmware the SDK uploads at boot (in a background task, so startup isn't held up); it reports panel-native coordinates, multi-touch contacts, and carries a capacitive home key.
 - **CST816S** (Metalio E-Ink 4) — a single-touch controller on the shared sensor I²C bus; its portrait digitizer is mapped to the native landscape frame.
-- **Parade TMA525C** (Boox Picco, PIP protocol) — with a deep-sleep power-down command sequence so touch-to-wake survives sleep without back-powering the panel.
+- **Parade TMA525C** (Boox Picco, PIP protocol) — with a deep-sleep power-down command sequence so touch-to-wake survives sleep without back-powering the panel. It reports stable contact IDs, and multi-touch on panels whose GET_SYSINFO confirms it.
 
 The InputManager exposes `hasTouch` / `isTouchPressed` / `wasTouchPressed` / `wasTouchReleased` / `getTouchPoint`, plus tap, swipe and activity edges (see the [InputManager reference](https://freeink.org/docs/lib-input)). GT911 boards set their `TouchConfig` in the board profile (e.g. `BoardConfig::LILYGO_T5_PRO_GT911`).
 
@@ -1059,7 +1132,7 @@ The SDK is a set of self-contained libraries, each its own PlatformIO dependency
 
 Signatures track the SDK headers under `libs/`. For exact types and defaults, read the header for each library — see [Repository layout](https://freeink.org/docs/repository-layout).
 
-> [EInkDisplayThe facade: framebuffer, geometry, refresh modes and grayscale.](https://freeink.org/docs/lib-display)[InputManagerButtons plus capacitive touch (CHSC6x, GT911).](https://freeink.org/docs/lib-input)[BatteryMonitorADC, BQ27220 I²C fuel gauge, or M5PM1 PMIC — one API.](https://freeink.org/docs/lib-battery)[SDCardManagerSdFat-over-SPI or native 4-bit SDMMC, one API.](https://freeink.org/docs/lib-sd)[FrontlightManagerPWM frontlight with warm/cool control.](https://freeink.org/docs/lib-frontlight)[AudioManagerWAV playback through an I2S codec (ES8388 / ES8311).](https://freeink.org/docs/lib-audio)[LedManagerAddressable RGB LEDs: color, brightness, non-blocking flashes.](https://freeink.org/docs/lib-led)[BuzzerLEDC PWM square-wave tones on a passive buzzer.](https://freeink.org/docs/lib-buzzer)[HapticManagerPWM vibration-motor pulses and patterns.](https://freeink.org/docs/lib-haptic)[MicrophonePDM microphone capture to 16-bit PCM.](https://freeink.org/docs/lib-mic)[RtcPCF8563 / DS3231 real-time clock over I²C.](https://freeink.org/docs/lib-rtc)[EnvironmentSensorSHT40 temperature + humidity over I²C.](https://freeink.org/docs/lib-env)[ImuLSM6DS3TR-C 6-axis accelerometer + gyroscope.](https://freeink.org/docs/lib-imu)[PowerManagerPortable deep-sleep wake-on-power-button.](https://freeink.org/docs/lib-power)[MemoryManagerOn-demand RAM reclaim via priority-ordered cache sinks.](https://freeink.org/docs/lib-memory)[RecoveryBootBoot-time OTA recovery escape hatch (button combo).](https://freeink.org/docs/lib-recovery)[SecureNetOpt-in wolfSSL TLS 1.3 transport.](https://freeink.org/docs/networking)[Catalog (OPDS)OPDS + WebDAV/JSON catalog client over SecureNet.](https://freeink.org/docs/lib-catalog)[BleKeyboardHostBLE HID host for keyboards, page turners and remotes.](https://freeink.org/docs/lib-ble)[BoardConfigBoard profiles and the runtime-active device.](https://freeink.org/docs/lib-board)[XteinkDetectRuntime X3/X4 and display-controller detection via bus fingerprinting.](https://freeink.org/docs/lib-detect)[FreeInkUIOptional immediate-mode UI framework for e-paper.](https://freeink.org/docs/lib-ui)[Component galleryPrebuilt components, previewed from the real 1-bit renders.](https://freeink.org/docs/lib-ui-components)[Iconsfreeink::Icon format, vendored Lucide set, and a generator.](https://freeink.org/docs/lib-icons)[FreeInkBookA complete EPUB reading engine — layout, cache, fonts, i18n text.](https://freeink.org/docs/lib-book)
+> [EInkDisplayThe facade: framebuffer, geometry, refresh modes and grayscale.](https://freeink.org/docs/lib-display)[InputManagerButtons plus capacitive touch across six controllers, with multi-touch.](https://freeink.org/docs/lib-input)[BatteryMonitorADC, BQ27220 I²C fuel gauge, or M5PM1 PMIC — one API.](https://freeink.org/docs/lib-battery)[SDCardManagerSdFat-over-SPI or native 4-bit SDMMC, one API.](https://freeink.org/docs/lib-sd)[FrontlightManagerPWM frontlight with warm/cool control.](https://freeink.org/docs/lib-frontlight)[AudioManagerWAV playback through an I2S codec (ES8388 / ES8311).](https://freeink.org/docs/lib-audio)[LedManagerAddressable RGB LEDs: color, brightness, non-blocking flashes.](https://freeink.org/docs/lib-led)[BuzzerLEDC PWM square-wave tones on a passive buzzer.](https://freeink.org/docs/lib-buzzer)[HapticManagerPWM vibration-motor pulses and patterns.](https://freeink.org/docs/lib-haptic)[MicrophonePDM microphone capture to 16-bit PCM.](https://freeink.org/docs/lib-mic)[RtcPCF8563 / DS3231 real-time clock over I²C.](https://freeink.org/docs/lib-rtc)[EnvironmentSensorSHT40 temperature + humidity over I²C.](https://freeink.org/docs/lib-env)[ImuLSM6DS3TR-C / QMI8658 / BMI270 6-axis motion, or SC7A20H acceleration.](https://freeink.org/docs/lib-imu)[PowerManagerPortable deep-sleep wake-on-power-button.](https://freeink.org/docs/lib-power)[MemoryManagerOn-demand RAM reclaim via priority-ordered cache sinks.](https://freeink.org/docs/lib-memory)[RecoveryBootBoot-time OTA recovery escape hatch (button combo).](https://freeink.org/docs/lib-recovery)[SecureNetOpt-in wolfSSL TLS 1.3 transport.](https://freeink.org/docs/networking)[Catalog (OPDS)OPDS + WebDAV/JSON catalog client over SecureNet.](https://freeink.org/docs/lib-catalog)[BleKeyboardHostBLE HID host for keyboards, page turners and remotes.](https://freeink.org/docs/lib-ble)[BoardConfigBoard profiles and the runtime-active device.](https://freeink.org/docs/lib-board)[XteinkDetectRuntime X3/X4 and display-controller detection via bus fingerprinting.](https://freeink.org/docs/lib-detect)[FreeInkUIOptional immediate-mode UI framework for e-paper.](https://freeink.org/docs/lib-ui)[Component galleryPrebuilt components, previewed from the real 1-bit renders.](https://freeink.org/docs/lib-ui-components)[Iconsfreeink::Icon format, vendored Lucide set, and a generator.](https://freeink.org/docs/lib-icons)[ProgressiveJpegFull-resolution grayscale decode of progressive JPEGs.](https://freeink.org/docs/lib-jpeg)[FreeInkBookA complete EPUB reading engine — layout, cache, fonts, i18n text.](https://freeink.org/docs/lib-book)
 
 ---
 
@@ -1087,6 +1160,8 @@ FreeInkDisplay(int8_t sclk, int8_t mosi, int8_t cs,
 | `setDisplayM5PaperColor()` | Switch to the M5 PaperColor profile + ED2208 driver. |
 | `requestCompleteWaveformNextRefresh()` | M5 only: run the next refresh’s OTP waveform to completion (one-shot). |
 | `deepSleep()` | Power the panel down. |
+| `getControllerName() → const char*` | Identity of the controller/backend the driver selected (e.g. after a per-batch probe); nullptr until begin() picks a driver. Read-only: it never probes hardware or substitutes the profile default. |
+| `getPanelName() → const char*` | Panel part number when the board’s probe identified one; nullptr otherwise. |
 
 ## Geometry
 
@@ -1119,6 +1194,10 @@ Refresh modes: `FULL_REFRESH` / `HALF_REFRESH` / `FAST_REFRESH`.
 | `refreshDisplay(mode = FAST_REFRESH, turnOffScreen = false)` | Refresh without rewriting the buffer. |
 | `requestResync(uint8_t settlePasses = 0)` | X3: one-shot full resync on next update. |
 | `skipInitialResync()` | Skip the first-update resync. |
+| `setReaderRefresh(bool reading)` | Tell the driver the host is presenting book pages. Drivers with a reading waveform (the SSD1677 / SSD2677 and UltraChip X4 families, the EEGO A4, Paper Mono) switch to it and can apply one-pass text anti-aliasing; others ignore it. |
+| `setRefreshIdleHook(hook, ctx)` | One-shot host work to run while the next display call’s page-turn waveform drives the panel, when the CPU would otherwise only poll BUSY. Set it right before the display call; it lasts for that one call and runs at most once. The hook must not touch the display, the bus or the framebuffer, and runs with the caller’s locks held. Only drivers that support it run it (EEGO A4). |
+| `controllerIdle()` | Call from the idle loop. On panels that stay powered between page turns (EEGO A4) it powers the panel off 500 ms after the last refresh, keeping controller RAM; it returns without acting before that. |
+| `powerOffBetweenFrames()` | End-of-frame idle power policy (currently Picco). Call under the same lock as drawing, after all grayscale uploads and cleanup: it completes pending refreshes, then powers down the analog circuitry but not controller RAM. |
 | `setFastRefreshCutoffMs(uint16_t ms) / fastRefreshCutoffMs()` | M5 PaperColor: tune the interrupted-refresh cutoff in ms (0 = driver default). The cut now anchors to the BUSY falling edge — when the drive actually starts — so the timing is deterministic and sweepable on a live panel. |
 | `displayBufferAsync(mode = FAST_REFRESH)` | Non-blocking refresh: push the frame, start the waveform, and return (~25 ms) while the panel refreshes from its own RAM (~0.3–2 s). The framebuffer is free to redraw immediately — so the loop keeps polling input instead of stalling. In single-buffer mode it lazily allocates one shadow buffer as the differential baseline (falls back to blocking if that fails). |
 | `refreshBusy() → bool` | True while an async refresh is still running on the panel. |
@@ -1139,6 +1218,10 @@ Refresh modes: `FULL_REFRESH` / `HALF_REFRESH` / `FAST_REFRESH`.
 | `displayGrayscaleBase(GrayscaleMode mode, fallback = HALF_REFRESH, turnOffScreen = false) → bool` | Mode-bound base: pick Overlay or Absolute encoding. Returns false (and paints nothing) when the mode isn’t available on the active controller — check before staging planes. |
 | `grayscaleCapabilities(GrayscaleMode mode = Overlay) → GrayscaleCapabilities` | Query per-mode support: the host encoding (OverlayMasks / AbsolutePlanes / Unsupported) and whether an async base is available. |
 | `combinesGrayscaleBase() → bool / supportsAsyncGrayscaleBase() → bool` | combinesGrayscaleBase() is true where the base is deferred into the gray waveform (Paper Mono) rather than run as a separate refresh; supportsAsyncGrayscaleBase() is true where a deferred B/W refresh can serve as the base so its waveform overlaps plane staging. |
+| `supportsDeferredGrayscaleBase() → bool / displayGrayscaleBaseAsync(fallback = FAST_REFRESH) → bool` | Start an Overlay base without blocking, where the driver supports it. The framebuffer must stay unchanged until waitRefreshComplete(). |
+| `setOverlayFullTone(bool fullTone)` | Ask overlay passes for every gray level the masks carry, on drivers that otherwise render them with fewer levels in less time (the EEGO A4 draws one gray by default, two with this set, at the cost of a short second refresh). |
+| `canUpdateGrayscaleWindow() → bool / displayGrayscaleWindow(x, y, w, h) → bool` | Replace a rectangle with B/W framebuffer pixels while keeping the grayscale outside it — for refreshing a reader status bar on an anti-aliased page without repainting the page. Returns false without painting when the driver can’t preserve the visible frame. |
+| `displayRetainedGrayscaleOverlay(x, y, w, h, restore = false) → bool` | Paint a B/W rectangle over the last absolute gray image (a menu over a cover), or with restore = true remove it again. Returns false when no retained image is available. |
 | `preconditionGrayscale() / preconditionGrayscale(x, y, w, h)` | X3: fire the settle pass (full or windowed) that leaves pixels receptive to a weak grayscale nudge before an anti-aliased refresh. |
 | `cleanupGrayscaleBuffers(bwBuffer) / grayscaleRevert()` | Clean up after an anti-aliased refresh. |
 | `setCustomLUT(bool enabled, lutData = nullptr)` | Install / restore a custom waveform LUT (VCOM-safe). A board injects its own grayscale LUT through its driver config — custom LUT is the supported path now that the OTP gray4 mode has been removed. |
@@ -1146,7 +1229,7 @@ Refresh modes: `FULL_REFRESH` / `HALF_REFRESH` / `FAST_REFRESH`.
 
 ### Absolute vs overlay grayscale
 
-Anti-aliased grayscale ships in two encodings, selected through the mode-bound `displayGrayscaleBase(mode, …)`. **Overlay** (the default) diffs the gray planes against a B/W base frame — cheap, and how in-page glyph AA works. **Absolute** supplies a complete four-tone image where every pixel is present in both planes, independent of what was on screen — the right choice for a full-screen render like a sleep/cover overlay, where there's no reliable base to diff against. **Direct** takes those same complete planes but paints them in a single combined activation with the full-quality image waveform — the best-looking one-pass mode for a photo or cover, at the cost of a longer refresh. Absolute and Direct planes are accepted on the SSD1677 and the UltraChip X4 controllers (UC8179 / UC8279); the X3 (UC8253) and the PaperColor are overlay-only. Query `grayscaleCapabilities(mode).encoding` before staging, and let the driver force the next B/W refresh clean after an absolute pass.
+Anti-aliased grayscale ships in two encodings, selected through the mode-bound `displayGrayscaleBase(mode, …)`. **Overlay** (the default) diffs the gray planes against a B/W base frame — cheap, and how in-page glyph AA works. **Absolute** supplies a complete four-tone image where every pixel is present in both planes, independent of what was on screen — the right choice for a full-screen render like a sleep/cover overlay, where there's no reliable base to diff against. **Direct** takes those same complete planes but paints them in a single combined activation with the full-quality image waveform — the best-looking one-pass mode for a photo or cover, at the cost of a longer refresh. Absolute and Direct planes are accepted on the SSD1677, the Sticky's SSD2677 and the UltraChip X4 controllers (UC8179 / UC8279); the X3 (UC8253) and the PaperColor are overlay-only. Overlay passes can also follow an inverted (dark mode) page on drivers that report it. Query `grayscaleCapabilities(mode).encoding` before staging, and let the driver force the next B/W refresh clean after an absolute pass.
 
 ### Orientation
 
@@ -1164,7 +1247,7 @@ The M5 PaperColor's ED2208 Spectra-6 panel can tint black pixels with spot color
 
 ## Framebuffer memory
 
-The facade owns the write and previous-frame framebuffers. They can be freed and restored so a memory-tight phase (a transient web UI, chapter compilation) can reclaim the ~100 KB of PSRAM:
+The facade owns the write and previous-frame framebuffers. On every build with PSRAM they are heap-allocated there in `begin()` (`FREEINK_FB_PSRAM`, with a fallback to internal DRAM), which keeps DRAM free on tight boards. They can be freed and restored so a memory-tight phase (a transient web UI, chapter compilation) can reclaim the ~100 KB of PSRAM:
 
 | Member | Description |
 | --- | --- |
@@ -1172,7 +1255,7 @@ The facade owns the write and previous-frame framebuffers. They can be freed and
 | `releaseSecondaryBuffer() / reallocSecondaryBuffer() / hasSecondaryBuffer()` | Free only the previous-frame buffer (~48–52 KB); B/W and fast differential refresh keep working (the driver re-seeds RAM when prev is null), but grayscale AA is unavailable until it’s reallocated. |
 | `borrowSecondaryBuffer(size_t* size) → uint8_t* / returnSecondaryBuffer()` | Lend the secondary buffer’s memory to the app as scratch without freeing it (drops to single-buffer semantics). The block never enters the heap, so returning it can’t fail and can’t fragment — unlike release/realloc. |
 | `syncWriteBufferFromActive()` | Copy the just-displayed frame back into the write buffer, so you can patch a few regions and re-display instead of fully re-rendering. No-op in single-buffer mode. |
-| `cleanupGrayscaleWithPreviousBuffer()` | Restore the B/W baseline after a grayscale refresh, using the active buffer (falls back when the secondary is released). |
+| `cleanupGrayscaleWithPreviousBuffer()` | Restore the B/W baseline after a grayscale refresh, using the active buffer. With the secondary buffer lent or released there is no baseline, so the driver takes a clean sync on its next push. |
 
 ## BUSY-wait hooks
 
@@ -1204,11 +1287,13 @@ Buttons plus optional capacitive touch behind one object. Call `update()` each l
 | `getState() / getButtonName(i)` | Raw button bitmask; human name for a button. |
 | `isDebouncePending() → bool` | True while a raw state change is still inside the debounce window (a change commits after two matching samples). Slow-polling hosts (a sleep-sliced idle loop) should re-poll quickly while this is set, or a press shorter than the poll period is dropped. |
 | `isPowerButtonPhysicallyPressed() → bool` | Raw power-GPIO level, read before any click/hold classification — for a shutdown confirm screen or a wake check. False when the board has no power button. |
+| `isAdcLadderPhysicallyPressed() → bool` | Sample the ADC button ladder directly, without polling touch or changing debounced button state. |
+| `setButtonHook(hook) / hasButtonHook() → bool` | A board hook for buttons that aren’t direct GPIOs (a key behind an I²C IO expander). hasButtonHook() tells a host that some buttons can’t be read as GPIO levels, so a GPIO-interrupt idle wait can’t see them and must keep polling. |
 | `BTN_BACK, BTN_CONFIRM, BTN_LEFT, BTN_RIGHT, BTN_UP, BTN_DOWN, BTN_POWER` | Button index constants. |
 
 ## Touch
 
-Gated by `FREEINK_CAP_TOUCH`; inert on boards without a touch controller. Two controllers are supported — CHSC6x and GT911 (either IRQ-driven or polled per board). The InputManager returns **panel-native** coordinates and the app owns rotation; a rotated or mirrored digitizer is corrected SDK-side by the board profile's `TouchConfig` (`swapXY` / `flipX` / `flipY`). See [Supported devices](https://freeink.org/docs/devices) for per-board touch details.
+Gated by `FREEINK_CAP_TOUCH`; inert on boards without a touch controller. Six controllers are supported — CHSC6x, GT911, FT6336, GSLX680, CST816S and Parade TMA525C (IRQ-driven or polled per board) — and a build compiles only the drivers its selected devices use. The InputManager returns **panel-native** coordinates and the app owns rotation; a rotated or mirrored digitizer is corrected SDK-side by the board profile's `TouchConfig` (`swapXY` / `flipX` / `flipY`). See [Supported devices](https://freeink.org/docs/devices) for per-board touch details.
 
 | Member | Description |
 | --- | --- |
@@ -1223,11 +1308,13 @@ Gated by `FREEINK_CAP_TOUCH`; inert on boards without a touch controller. Two co
 | `wasSwipe(float& nxStart, float& nyStart, float& nxEnd, float& nyEnd) → bool` | Edge: a flick released this frame (contact moved ≥60 px within 700 ms), returning normalized start (touch-down) and end (release) positions. A swipe also raises wasTouchTap(); check wasSwipe() first to disambiguate. The app maps both points and takes the dominant axis for direction. |
 | `lastTouchHeldMs() → unsigned long` | Duration of the last touch contact, latched on release — a raw primitive for an app-side tap-vs-long-press policy. 0 with no touch HW. |
 | `wasHomeKeyPressed() / wasHomeKeyTapped() / wasHomeKeyLongPressed()` | Edges for the GT911 capacitive home key: raw press, short-press release (the primary “home” action), and a held press past ~700 ms. A home-key press now also counts toward wasTouchActivity(). Always false on controllers without one. |
+| `isHomeKeyDown() → bool` | Level: the home key is held now. A motionless hold produces no new touch frames, so its long-press threshold is timed by update() against the wall clock; keep polling while this is true. |
+| `touchWakeIrqPin() → int8_t / touchWakeIrqActiveLow() → bool` | The touch INT line usable as a light-sleep wake source, or -1. Light sleep can only wake on a GPIO level, so the pin is reported only once the driver has put the controller in a level-hold INT mode (GT911, built with -DFREEINK_GT911_INT_WAKE=1). It is also -1 while the status register can’t be read or cleared, so query it before each sleep rather than caching it, and keep polling when it is -1. |
 | `capacitivePageButtonMask() → uint32_t` | Bitmask of the capacitive strip’s virtual page buttons currently held (0 when the board has no touch strip). |
 
 ## Multi-touch gestures
 
-GT911 boards report up to **four** simultaneous contacts, so InputManager derives two-finger gestures on top of the single-contact API. `supportsMultiTouch()` is true only on those controllers, and `getTouchSnapshot()` hands back the raw contact set (`TouchSnapshot`: a count plus `MultiTouchPoint`s carrying stable GT911 track ids). The derived gestures come as edge queries (or matching `pop…` drains for the background queue):
+GT911 boards report up to **four** simultaneous contacts, so InputManager derives two-finger gestures on top of the single-contact API. The EEGO A4's GSLX680 and the Boox Picco's TMA525C (when the panel's GET_SYSINFO confirms multiple contacts) do the same. `supportsMultiTouch()` is true only on those controllers, and `getTouchSnapshot()` hands back the raw contact set (`TouchSnapshot`: a count plus `MultiTouchPoint`s). Track ids are stable across frames only when `idsStable` is set; coordinate-only frames (a GT911 variant and the GSLX680) expose frame-local slots instead, so don't retain those ids. `reportedCount` keeps the true on-glass contact count when it exceeds the four stored. The derived gestures come as edge queries (or matching `pop…` drains for the background queue):
 
 | Member | Description |
 | --- | --- |
@@ -1260,7 +1347,7 @@ On the Xteink X3/X4 the six buttons are resistor dividers multiplexed onto two A
 
 # BatteryMonitor
 
-> ADC, BQ27220 I²C fuel gauge, or M5PM1 PMIC — one API.
+> ADC, I²C fuel gauge, or PMIC — one API.
 
 Group: Libraries · URL: https://freeink.org/docs/lib-battery
 
@@ -1271,7 +1358,9 @@ BatteryMonitor(uint8_t adcPin, float dividerMultiplier = 2.0f,
                int8_t chargeStatusPin = PIN_NONE);
 ```
 
-The **ADC** backend reads a divided LiPo voltage off an ADC pin; an optional charge-status pin (MCP73832 `/STAT`, active-LOW) drives `isCharging()`. The **I²C fuel-gauge** backend (`-DFREEINK_BATTERY_I2C_GAUGE=1`) reads SoC / voltage / charge from the gauge selected by `GaugeType` — a **BQ27220** (+ optional BQ25896 charger) on X3, the LilyGo T5 S3 and the Metalio E-Ink 4, a **CW2017** on the X4 Pro and X4 Classic (which re-uploads its 80-byte BATINFO profile if the gauge has lost it), or an **AXP2101** PMIC on the Waveshare 3.97″ (whose fuel-gauge block reports SoC directly, and which also owns the board's EPD rail) — and ignores the ADC pin/divider. Config comes from `BoardConfig::ACTIVE.batteryGauge`, and gauge-vs-ADC is chosen at *runtime* (gauge address non-zero), so X3 (gauge) and X4 (ADC) work from one C3 binary.
+The **ADC** backend reads a divided LiPo voltage off an ADC pin; an optional charge-status pin (MCP73832 `/STAT`, active-LOW) drives `isCharging()`. The **I²C fuel-gauge** backend (`-DFREEINK_BATTERY_I2C_GAUGE=1`) reads SoC / voltage / charge from the gauge selected by `GaugeType` — a **BQ27220** (+ optional BQ25896 charger) on X3, the LilyGo T5 S3 and the Metalio E-Ink 4, a **CW2017** on the X4 Pro and X4 Classic (which re-uploads its 80-byte BATINFO profile if the gauge has lost it), or an **AXP2101** PMIC on the Waveshare 3.97″ (whose fuel-gauge block reports SoC directly, and which also owns the board's EPD rail) — and ignores the ADC pin/divider. Config comes from `BoardConfig::ACTIVE.batteryGauge`, and gauge-vs-ADC is chosen at *runtime* (gauge address non-zero), so X3 (gauge) and X4 (ADC) work from one C3 binary. The EEGO A4's **CW2015** is probed once at runtime: when it answers, the gauge is woken and its battery profile checked (and re-uploaded if empty or different); when it doesn't, the ADC pin is used.
+
+On the Boox Picco, ADC readings pass through a small retained estimate that filters isolated voltage spikes and smooths the jump when power is connected or removed, while keeping low-battery readings responsive. Sampling stays caller-driven, with no timers or allocations, and levels are reported in one-percent steps.
 
 The charge-status pin's polarity is configurable per board (`batteryChargeStatusActiveHigh`) — active-LOW open-drain by default, active-HIGH for boards that push-pull it (X4 Pro). A board can also name a **charger-enable** pin (`PowerConfig.chargeEnable` + polarity), which the SDK latches through deep sleep; the Sticky uses it to hold its BQ25616 charger enabled.
 
@@ -1285,7 +1374,7 @@ The **M5PM1** backend is **auto-detected** on the M5 [PaperColor](https://freein
 | --- | --- |
 | `readStatus() → Status` | Read every battery field the active board can report, in one call. Per-field validity flags distinguish a valid false/zero from unsupported or failed I/O (see below). |
 | `readPercentage()` | Estimated charge, 0–100. |
-| `readPercentageChecked(uint16_t& out) → bool` | Like readPercentage(), but returns false on a transient I²C-gauge / PMIC failure and leaves out unchanged (caller keeps its last good value). The ADC path always succeeds. |
+| `readPercentageChecked(uint16_t& out) → bool` | Like readPercentage(), but returns false on a transient I²C-gauge / PMIC failure and leaves out unchanged (caller keeps its last good value). The Picco also rejects a missing or implausible ADC voltage rather than reading it as empty. |
 | `readMillivolts() / readVolts()` | Battery voltage in mV / volts (ADC paths account for the divider). |
 | `isCharging()` | Charge state: the ADC charge-status pin, or a charger IC (BQ25896 CHRG_STAT), or — on a gauge board with no charger IC (e.g. X3) — the sign of the gauge’s Current() (BQ27220, positive = charging). |
 | `isExternalPowerPresent(bool* known = nullptr) → bool` | Whether the external/USB rail is physically present (BQ25896 VBUS_STAT + PG_STAT) — distinct from isCharging(). known reports whether the board can observe it at all; charger-IC-dependent. |
@@ -1302,6 +1391,8 @@ The **M5PM1** backend is **auto-detected** on the M5 [PaperColor](https://freein
 | `millivolts / millivoltsKnown` | Battery voltage in mV, and whether it was read. |
 | `charging / chargingKnown` | Active-charge state, and whether it is reportable (unknown on the PM1 — no charge-phase bit). |
 | `externalPower / externalPowerKnown` | Whether a USB/DC supply is present (PM1: VIN or 5VINOUT above threshold, or the PWR_SRC report). |
+| `chargeComplete / chargeCompleteKnown` | Whether the charger reports a finished charge, and whether the board can observe it. |
+| `chargerStatus` | The raw charger status register, or −1 when not sampled or unknown. |
 | `pm1VinMv / pm1VinOutMv / pm1PowerSource` | Raw M5PM1 diagnostics — DC input mV, USB-C rail mV, and the PWR_SRC field; −1 on non-PM1 boards or failed I/O. |
 
 ---
@@ -1319,23 +1410,27 @@ SD storage with an app-friendly wrapper plus the raw `FsFile` API. Two interchan
 | Member | Description |
 | --- | --- |
 | `begin() / ready()` | Mount the card; report mount state. |
-| `shutdown()` | SDMMC boards: stop the card, unmount, and float the bus pads to cut deep-sleep leakage. Call after every file user has stopped; wake remounts via begin(). No-op on SPI/SdFat boards. |
+| `startupError() → StartupError` | Why begin() failed: CardNotDetected (no answer to reset), CardCommunicationFailure (a sector read failed), VolumeMountFailed (readable card, no FAT/exFAT volume) or Unknown — so the UI can tell “no card” from “card needs formatting”. |
+| `syncFilesystem() → bool` | Flush volume metadata without dropping the mount, once checked saves have drained all writers. Failure leaves the card available. |
+| `shutdown() → bool` | SDMMC boards: stop the card, unmount, and float the bus pads to cut deep-sleep leakage. Call after every file user has stopped; wake remounts via begin(). On SPI/SdFat boards it flushes the filesystem. False when the flush failed. |
 | `listFiles(path = "/", maxFiles = 200) → vector<String>` | Directory listing. |
-| `readFile(path) → String` | Read a whole file (empty on failure). |
+| `readFile(path) → String` | Read a whole file (empty on failure, or when the file is larger than 50,000 bytes). If the main path is missing, the convenience reads (readFile / readFileToStream / readFileToBuffer) fall back to the reserved .bak sibling; an existing main file always wins. |
 | `readFileToStream(path, out, chunkSize = 256)` | Stream a file to any Print. Returns true only when every byte is accepted; a stalled write, SD read error or premature EOF returns false (out may hold a partial prefix). |
 | `readFileToBuffer(path, buffer, bufferSize, maxBytes = 0)` | Read into a fixed buffer. |
-| `writeFile(path, content)` | Write a String to a file atomically — writes to path + ".tmp" and swaps in only a fully-written copy, so a short write leaves the old file intact. |
-| `replaceFile(tmpPath, path)` | Swap a temp file over an existing target (removes the target first, since FAT rename won’t replace) — the primitive behind the atomic writeFile. |
+| `writeFile(path, content)` | Write a String to a file atomically — writes to path + ".tmp" and swaps in only a fully-written copy, keeping the previous file readable as ".bak" until the swap completes, so an interrupted save never loses both. The .tmp and .bak siblings are reserved for this API. |
+| `replaceFile(tmpPath, path) → bool` | Publish a closed, complete caller-owned temp file over the target through the reserved .bak sibling. The caller keeps the temp file if publication fails. |
+| `recoverWrittenFile(path) → bool` | Restore the previous complete write after an interrupted publication. Only for paths owned by writeFile(). |
 | `exists / remove / rename / mkdir / rmdir / ensureDirectoryExists` | Filesystem operations. |
 | `open(path, oflag = O_RDONLY) → FsFile` | Raw SdFat handle for streaming. |
 | `sdTotalBytes() → uint64_t` | Total card capacity, cached at begin(). 0 if not mounted. |
 | `sdUsedBytes() → uint64_t` | Used space, cached with a 20 s TTL (the FAT free-cluster scan is too slow to run every frame). 0 if not mounted / unknown. |
+| `sdUsedBytes(uint64_t& usedBytes) → bool` | Checked form: false when unmounted or the FAT scan failed, so a failure isn’t mistaken for an empty card. |
 
 ## Backends
 
 SdFat can't drive SDIO, so boards wired for 4-bit SDMMC (Silkscreen) mount a plain `FsVolume` on a native esp-idf SDMMC block device. Enable it with `-DFREEINK_SD_SDMMC=1` (auto-on for Silkscreen) plus `-DUSE_BLOCK_DEVICE_INTERFACE=1`. The board's SDMMC wiring comes from `BoardProfile.sdmmc`. See [Build composition](https://freeink.org/docs/build-composition).
 
-For USB mass storage, `rawBlockDevice()` and `detachFilesystemForRawAccess()` now answer on **both** backends — the SPI path hands back SdFat's own card as an `FsBlockDeviceInterface` — so USB-MSC works on an SPI SD card, not just SDMMC. Enabling the `FREEINK_CAP_USB_MSC` capability turns on `USE_BLOCK_DEVICE_INTERFACE` automatically; consumers don't wire the block device themselves.
+For USB mass storage, `rawBlockDevice()` and `detachFilesystemForRawAccess()` now answer on **both** backends — the SPI path hands back SdFat's own card as an `FsBlockDeviceInterface` — so USB-MSC works on an SPI SD card, not just SDMMC. Enabling the `FREEINK_CAP_USB_MSC` capability turns on `USE_BLOCK_DEVICE_INTERFACE` automatically; consumers don't wire the block device themselves. `detachFilesystemForRawAccess()` flushes the volume first and returns null if that flush fails, keeping the firmware's mount. On the USB side, `UsbMassStorage::end()` now returns a bool: it drains accepted writes and flushes the card, and a failed flush keeps the session for a retry. A host suspend doesn't end a mounted session, and any invalid request or I/O failure latches `IoError` until a successful `end()` / `begin()` cycle.
 
 ---
 
@@ -1353,7 +1448,10 @@ Frontlight with warm/cool control (e.g. Silkscreen). Gated by `FREEINK_CAP_FRONT
 | `on() / off()` | Toggle the light. |
 | `setBrightness(uint8_t percent)` | Brightness 0–100, mapped through a perceptual gamma curve (≈1.66) so equal steps look evenly spaced rather than crowding at the top. |
 | `setColorTemperature(uint8_t warmPercent)` | Warm/cool mix 0–100. |
-| `present() / brightness()` | Whether a frontlight exists; current brightness. On the EEGO A4 the backlight is optional per unit, so present() reflects a runtime I²C probe. |
+| `present() / brightness()` | Whether a frontlight exists; current brightness. On the EEGO A4 the backlight is optional per unit, so present() reflects a runtime I²C probe, and a unit the stock firmware lists as unlit reports no frontlight even when the controller answers. |
+| `prepareForDeepSleep()` | Park the light for deep sleep on any board: stop the PWM, then drive and latch the output pin(s) at the LED’s inactive level so it survives the sleep (correct on active-low lights too). Call it on the way into deep sleep, before the rails go down; begin() releases the hold on the next boot. |
+
+`off()` alone isn't enough before deep sleep: it writes a zero duty, but the pad is still owned by LEDC and sleep entry floats it, so what the light does then depends on an external pull. A frontlight left lit is the largest load a sleeping reader can carry, so `prepareForDeepSleep()` drives it off rather than assuming it.
 
 ## Light sleep
 
@@ -1647,9 +1745,11 @@ The SHT40 shares the sensor I²C bus with the [RTC](https://freeink.org/docs/lib
 
 Group: Libraries · URL: https://freeink.org/docs/lib-imu
 
-Motion over I²C, described by `BoardConfig::ACTIVE.sensors` and selected per board by `ImuType`. Two **6-axis** (accel + gyro) parts — the ST **LSM6DS3TR-C** (Sticky) and the **QMI8658** (Xteink X3, X4 Classic, Waveshare 3.97″, Boox Picco) — plus the 3-axis accelerometer **SC7A20H** (Metalio E-Ink 4), whose gyro fields read zero. Gated by `FREEINK_CAP_IMU`, which defaults on for the [X3](https://freeink.org/docs/devices), Sticky, X4 Classic, Waveshare 3.97″, Metalio and Picco, and off elsewhere; inert on boards with no IMU.
+Motion over I²C, described by `BoardConfig::ACTIVE.sensors` and selected per board by `ImuType`. Three **6-axis** (accel + gyro) parts — the ST **LSM6DS3TR-C** (Sticky), the **QMI8658** (Xteink X3, X4 Classic, Waveshare 3.97″, Boox Picco) and the Bosch **BMI270** (M5 Paper Mono) — plus the 3-axis accelerometer **SC7A20H** (Metalio E-Ink 4), whose gyro fields read zero. Gated by `FREEINK_CAP_IMU`, which defaults on for the [X3](https://freeink.org/docs/devices), Sticky, X4 Classic, Waveshare 3.97″, Metalio and Picco, and off elsewhere; inert on boards with no IMU.
 
 `begin()` checks the `WHO_AM_I` id and configures accel + gyro for the board's chip (LSM6DS3TR-C at 104 Hz, ±2 g / ±245 dps; QMI8658 at 117 Hz, ±2 g / ±512 dps). `read()` returns one `Sample` already scaled to physical units — acceleration in g and angular rate in degrees/second — so the app gets usable values regardless of which part is fitted.
+
+The **BMI270** samples nothing after a power cycle until Bosch's 8 KiB configuration file has been streamed to it (about 0.8 s on a 100 kHz bus). So `begin()` only identifies the part and leaves it suspended; the upload runs on the first `wake()` or `read()`, and boards that never use the IMU don't pay for it. A custom profile with a BMI270 must also build with `-DFREEINK_IMU_BMI270=1`.
 
 ## API
 
@@ -1856,7 +1956,11 @@ The precompiled mbedTLS in the ESP-IDF / pioarduino package ships TLS 1.3 as emp
 - `freeink::SecureClient` — an Arduino `Client` doing TLS 1.3 over `WiFiClient`, with a **TLS 1.2 fallback** for servers that are intolerant of a 1.3 handshake.
 - `freeink::SecureHttpClient` — a **standalone** HTTPS client (`GET` / `POST` / `PUT` with custom headers and a buffered response body; handles Content-Length, chunked and connection-close framing). It's *deliberately not* a wrapper over Arduino `HTTPClient` — that binds a `NetworkClient`, and `SecureClient` is a plain `Client` running wolfSSL over its own transport — but it keeps the familiar call shape (`begin()` / `addHeader()` / `GET()` / `getString()`, plus `setInsecure()` / `setCACert()`).
 
-`SecureHttpClient` has grown into a real HTTP/1.1 client: **streaming** responses (`GET(onData, shouldAbort)` hands the body back in chunks instead of buffering it), **connection keep-alive** across requests (`setReuse(true)`),** opt-in redirect following** (`setFollowRedirects(maxHops)`, with `setAllowRedirectDowngrade()` for https→http), **HTTP Basic auth** (`setBasicAuth(user, pass)`), a custom `setUserAgent()` sent on every request, and a `setProgressCallback()` (return false to abort a long download). The abort callback is now honored **during connect** too — threaded into DNS / TCP / TLS handshake, not just the read loop — so a cancel takes effect immediately. `getUniqueHeader(name)` returns a pointer straight into the stored response headers (no copy), or null when the header is absent or duplicated — a cheap read for a single expected header.
+`SecureHttpClient` has grown into a real HTTP/1.1 client: **streaming** responses (`GET(onData, shouldAbort)` hands the body back in chunks instead of buffering it), **connection keep-alive** across requests (`setReuse(true)`),** opt-in redirect following** (`setFollowRedirects(maxHops)`, with `setAllowRedirectDowngrade()` for https→http), **HTTP Basic auth** (`setBasicAuth(user, pass)`), a custom `setUserAgent()` sent on every request, and a `setProgressCallback()` (return false to abort a long download). The abort callback is now honored **during connect** too — threaded into DNS / TCP / TLS handshake, not just the read loop — so a cancel takes effect immediately. `getUniqueHeader(name)` returns a pointer straight into the stored response headers (no copy), or null when the header is absent or duplicated — a cheap read for a single expected header; `getCombinedHeader(name)` joins a list-valued field such as `WWW-Authenticate`.
+
+**Uploads stream too.** `sendRequestStream(method, length, reader, context, onData)` sends a known-length body from an offset-based `BodyReader` callback through a fixed 256-byte buffer, so a file can be uploaded without assembling it in RAM. A retry on a stale keep-alive connection restarts the reader at offset zero, and streamed uploads never follow redirects, so credentials and data aren't replayed to another destination. An optional `connect()` opens the connection before `addHeader()`, keeping large headers (a few-KB cookie) out of the heap while the TLS handshake needs its working set, and `setReserveFullRecord(true)` lends wolfSSL a full-record buffer for the length of a bulk download.
+
+The client is also stricter about what it accepts. Response headers share one **8 KiB budget and a 64-field limit** (only an oversized `Content-Security-Policy` line is drained rather than rejected). A redirect to another origin **clears Basic credentials and caller headers**. URL parsing drops userinfo and validates the port, so the host dialed is always the host the credentials were scoped to. And `hostResolves()` checks DNS first, so a name that doesn't resolve fails at once instead of waiting out the connect timeout.
 
 For large downloads over a flaky link, the header-only `fetchResumable()` wraps the client in a **resumable GET**: it picks a cut-short transfer back up from the bytes already received via a `Range` request on a fresh connection (and rewinds the sink if the server ignores Range and replies 200). It follows redirects with a **same-origin credential guard** — `fetchOrigin()` scopes auth to the starting scheme/host/port, so an `Authorization` header never leaks to another server or goes clear-text on an https→http hop — and backs off with built-in stalled/attempt limits.
 
@@ -1898,7 +2002,9 @@ The app-facing entry point. Point it at a server, hand it a feed URL, and it fet
 | `fetchPublication(docUrl, OpdsPublication& out) → bool` | Fetch + parse a single publication document. |
 | `resolveIndirect(docUrl, outDownloadUrl, outIsEpub) → bool` | Resolve an indirect-acquisition link down to a real download URL. |
 | `fetchSearchTemplate(descUrl, outTemplate) → bool` | Fetch an OpenSearch description and return its URL template. |
-| `downloadAuth() → HttpAuth` | The auth to hand a downloader for the actual EPUB fetch. |
+| `downloadAuth(url) → HttpAuth` | The auth to hand a downloader for the actual EPUB fetch at url. Basic credentials are only given for the configured server’s origin. |
+| `authenticateDownload(url) → bool` | After a same-origin download answers 401, renew the token or log in once (Basic or OAuth), then retry. The caller checks the URL belongs to its configured server and bounds retries to one. |
+| `tokensDirty() → bool` | True when fetchFeed() or authenticateDownload() changed or cleared token state during a 401 handshake; persist it before the next operation. |
 
 ## OpdsFeedParser
 
@@ -1911,6 +2017,8 @@ A streaming `Print` sink you pass to `fetchFeed()`. It auto-detects **OPDS 1.x (
 | `getFeedTitle() / getSearchTemplate() / getSearchDescriptionUrl()` | Feed title and OpenSearch wiring. |
 | `getShelfUrl() / getWishlistUrl() / getHistoryUrl()` | Inline nav links a server advertises. |
 | `error() / truncated() / isOpds2()` | Parse state and which dialect was seen. |
+
+The parser is created once the response is flowing, when TLS has already split the heap, so entry storage is sized to what fits: `reserveFeedEntries()` reserves up to the entry cap from the largest free block (internal DRAM or PSRAM) and returns the limit, and parsing stops appending there instead of reallocating, so a long feed is cut short at the limit rather than aborting on a failed allocation. On an ESP32-S3 the reserve counts PSRAM as well as internal DRAM.
 
 An `OpdsEntry` is one row — a nav link or a book — carrying `title`, `author`, `href`, `coverHref`, `description`, and two flags the UI acts on: `indirect` (href points at another publication doc, resolve before download) and `purchase` (a buy link — label the action differently). `opdsAcquisitionRank()` ranks acquisition types (open-access > acquisition > borrow/subscribe > buy) so the app picks the best link. `OpdsPublication` carries the same inline metadata for a single document, plus a `price` string and an `OpdsAvailability` (state + copies/holds) for library and store feeds. To render one, the [FreeInkUI](https://freeink.org/docs/lib-ui) `publicationPage` component lays out the cover, metadata and action buttons; a `descriptionPainter` callback lets the app draw the description area itself (return false to fall back to plain text).
 
@@ -1968,13 +2076,15 @@ lib_deps =
 | `poll()` | Drive auto-reconnect and key auto-repeat; call each loop. |
 | `popKey(KeyEvent& ev) → bool` | Drain the next translated key. ev.special is a SpecialKey (PageDown, arrows…); ev.ch is printable input. |
 | `startScan(uint32_t ms) / deviceCount() / device(i)` | Scan for peripherals; each DiscoveredDevice carries addr, name, rssi, hid, connectable (and hasName). |
-| `connect(addr) / isConnected() / connectedAddr()` | Async connect; isConnected() flips when the link is ready. connectedAddr() names the peer actually on the live link — which can differ from the one you asked for (auto-reconnect may pick another bond). |
+| `connect(addr) / isConnected() / connectedAddr()` | Async connect; isConnected() flips when the link is ready. connectedAddr() names the peer actually on the live link — which can differ from the one you asked for (auto-reconnect may pick another bond). connect() first ends an attempt still in progress (usually milliseconds, at most about 8.5 s) and returns false if it couldn’t. |
 | `armSelectedPeerReconnect(addr) → bool` | Retry one chosen bonded peer only (≤6 attempts, 4 s apart, ≤120 s total), with no fallback to other bonds. Refused if not bonded, before begin(), or while already scanning/connecting/connected. |
+| `armBondedReconnect(PickPolicy policy, const char* priorityAddr) → bool` | Reconnect to whichever bonded peer is switched on: a passive scan connects to a bond heard advertising. PickPolicy::First takes the first one heard; Priority waits up to 3 s for priorityAddr before taking another. New 5 s scans start for up to 120 s after arming, and again after a link drops. Refused before begin(), with no bonds, or during the app’s own scan; connect(), disconnect(), startScan(), armSelectedPeerReconnect() and end() cancel it. |
+| `firstSavedBond(PairedHidDevice& out) → bool` | The first saved bond, loaded from flash even with the radio off — for deciding whether to bring BLE up at all. False when there is none. |
 | `popRawButton(RawButtonEvent& out) → bool` | Drain the next raw button edge decoded from the HID report bytes — for remotes whose buttons you want untranslated. Apps that never call it are unaffected. |
 | `releaseScanResults()` | Reclaim scan RAM once connected. |
 | `pairedCount() / paired(i) / forget(addr)` | Enumerate and remove stored bonds. |
 | `takePairingPasskey()` | When a peripheral requires passkey pairing, returns the six-digit code to show the user. |
-| `end(uint32_t timeoutMs = 1000)` | Full NimBLE teardown within a time budget (capped 2 s). If it can’t finish it deletes nothing and returns false (isStopping() stays true) — it never deletes a busy task; end(0) never waits. |
+| `end(uint32_t timeoutMs = 1000)` | Full NimBLE teardown within a time budget (capped 2 s). If it can’t finish it deletes nothing and returns false (isStopping() stays true) — it never deletes a busy task; end(0) never waits. Safe to call from more than one task: while one end() runs, another returns false at once. |
 | `remoteButtonProfileIndex(name) → int` | Match a connected remote by device-name prefix to a built-in RemoteButtonProfile (e.g. “Free3”, “BOOX Keypage”) in kRemoteButtonProfiles, or −1. Opt-in metadata: the app maps each popRawButton() code to a logical RemoteKey itself, so raw identities stay stable and user re-bindings survive. |
 
 Pairing defaults to **Just Works** (bonded, no MITM) — page turners and remotes usually have no input or display, and mandatory MITM makes them reject pairing. Firmware that specifically needs host-display keyboard pairing opts in with `-DFREEINK_BLE_HID_REQUIRE_MITM=1`, and then reads the six-digit code via `takePairingPasskey()`.
@@ -2000,7 +2110,7 @@ void loop() {
 
 ## Memory
 
-All storage is fixed-capacity — discovered devices (`kMaxDiscovered` = 24), bonds (`kMaxBonds` = 4), and the key ring (`kKeyQueueLen` = 16) — with one active connection and no `std::vector` / heap in the hot path. Configure NimBLE central-only, single-connection to keep its static footprint small on the C3.
+All storage is fixed-capacity — discovered devices (`kMaxDiscovered` = 24), bonds (`kMaxBonds` = 4), the key ring (`kKeyQueueLen` = 16) and the raw button ring (`kRawQueueLen` = 17) — with one active connection and no `std::vector` / heap in the hot path. The bonded-reconnect scan is passive, keeps advertisers out of the device list, and turns on the controller's duplicate filter to cut repeat reports. Configure NimBLE central-only, single-connection to keep its static footprint small on the C3.
 
 ---
 
@@ -2149,7 +2259,7 @@ The app owns persistent state — selected row, focused index, scroll offset, cl
 
 ## Rendering
 
-The built-in `DisplayTarget` (`FreeInkUIDisplayTarget.h`) is a self-contained `DrawTarget` that writes directly into a 1-bpp framebuffer — the same layout `FreeInkDisplay::getFrameBuffer()` hands back — with **no external graphics library**, so the exact same render runs in firmware and in host unit tests. It draws in **logical coordinates and rotates each pixel into the panel's native framebuffer** at draw time, so you lay out a screen in the orientation you intend with no separate rotated buffer: the four-argument constructor takes the panel's native dimensions and defaults a landscape-native panel (the X3/X4) to `Portrait` so a held-tall reader reads upright; pass an explicit `Orientation` to the five-argument overload to override, and `deviceContext()` carries that orientation so touch mapping agrees. It bundles a **Noto Sans bitmap font** across eight font slots; point a slot (or all of them) at your own `BitmapFont` with `setFont()`, generated from any TTF/OTF by `tools/gen_font.py` (1-bpp, or multi-bpp for anti-aliased glyphs). A glyph the bitmap font is missing (Hangul, CJK book titles) can fall back to a TrueType face via the `TtfGlyphSource` bridge (`FreeInkUIBookFont.h`, shared with [FreeInkBook](https://freeink.org/docs/lib-book)). On a 1-bit panel the four UI grays (`Black` / `DarkGray` / `LightGray` / `White`) are reproduced with an ordered Bayer dither.
+The built-in `DisplayTarget` (`FreeInkUIDisplayTarget.h`) is a self-contained `DrawTarget` that writes directly into a 1-bpp framebuffer — the same layout `FreeInkDisplay::getFrameBuffer()` hands back — with **no external graphics library**, so the exact same render runs in firmware and in host unit tests. It draws in **logical coordinates and rotates each pixel into the panel's native framebuffer** at draw time, so you lay out a screen in the orientation you intend with no separate rotated buffer: the four-argument constructor takes the panel's native dimensions and defaults a landscape-native panel (the X3/X4) to `Portrait` so a held-tall reader reads upright; pass an explicit `Orientation` to the five-argument overload to override, and `deviceContext()` carries that orientation so touch mapping agrees. It bundles a **Noto Sans bitmap font** across eight font slots; point a slot (or all of them) at your own `BitmapFont` with `setFont()`, generated from any TTF/OTF by `tools/gen_font.py` (1-bpp, or multi-bpp for anti-aliased glyphs). A glyph the bitmap font is missing (Hangul, CJK book titles) can fall back to a TrueType face via the `TtfGlyphSource` bridge (`FreeInkUIBookFont.h`, shared with [FreeInkBook](https://freeink.org/docs/lib-book)). A slot can also be drawn entirely from a runtime source: `setFont(slot, source, pixelSize, lineHeight, ascent)` takes a `RuntimeGlyphSource`, and `RasterGlyphSource` (`FreeInkUIRasterFont.h`) wraps a FreeInkFont `FontChain` — TTF/OTF faces with per-codepoint fallback — needing only FreeInkFont, not FreeInkBook. Give it a threshold and glyph coverage snaps to solid ink or paper, for crisp 1-bit text on a fast refresh. On a 1-bit panel the four UI grays (`Black` / `DarkGray` / `LightGray` / `White`) are reproduced with an ordered Bayer dither.
 
 Bridging to an app's own drawing stack is optional: the header-only `GfxRendererTarget` adapter (below) compiles only where a CrossPoint `GfxRenderer` is on the include path, for firmwares that already own a text/bidi pipeline. New apps just use `DisplayTarget`.
 
@@ -2231,13 +2341,14 @@ A set of immediate-mode components, deliberately not tied to any application's s
 | `table` | A rows × columns cell grid with grid lines, an optional header row and per-cell styles. |
 | `statusBar` | Measured leading/trailing clusters + centered title with cluster-aware fallback; built-in progress bar; doubles as a top/bottom page overlay. |
 | `tabBar` | Pill or underline-style tabs with an optional divider, per-tab icons (stacked above the label), up/down indicator arrows and a disabled state; EqualWidth / ContentWidth / SpaceBetween layout modes. |
-| `list` | Virtualized rows; fill/outline/pill styles plus Underline/Triangle selection markers; hug-content pill rows; inline section-heading rows; an optional per-row subtitle beneath the label (which wraps to its own line count); vertically-centered row content; dynamic per-row height so a wrapped multi-line label or subtitle grows its row instead of clipping; a windowed-items mode so the app can supply only the visible slice of a huge list; opt-in RTL row mirroring; optional 1px row separators, a swipe-revealed trailing action per row, toggle rows drawn as checkbox boxes, and selection underlines that fit the label width (underlineFitsText) instead of spanning the row. |
-| `capsuleSlider / sliderRow / tileGrid / sheet` | Control-center building blocks: a stadium-capsule brightness-style slider, a labeled −/capsule/+ slider row, a grid of quick-setting tiles, and a pull-down/bottom sheet chrome (sheetContentRect() gives the body). |
-| `keyGrid / keyboard / textField` | A KeyKind key grid with glyph art, a data-driven on-screen keyboard (built-in QWERTY / AZERTY / QWERTZ / Spanish layouts, four ЙЦУКЕН Cyrillic layouts — Russian, Ukrainian, Belarusian, Kazakh — and Hebrew and Arabic RTL layouts, Shift + symbols, a localized OK label, per-key long-press alternates shown as a corner hint, an optional script-switch key drawn as a globe glyph for apps that reach more than one script, an optional prepended number row, Spanish accent keys (á é í ó ú ü), outlined keys and uniform key widths by default, an optional panel background fill, and an automatic, panel-responsive height that reserves headroom for the corner alt hints; layouts expand on demand from a compact description into a caller-owned KeyboardLayoutBuffer, so a build links ~2 KB instead of the full expanded tables; qwertyKeyboard is the QWERTY wrapper), and a single-line field with a chunk-measured cursor for long URLs/passphrases (masking stays app-side) plus an optional selection highlight — a [selStart, selEnd) byte range drawn as a dithered band behind the text so 1-bit glyphs stay legible without inverting. |
+| `list` | Virtualized rows; fill/outline/pill styles plus Underline/Triangle selection markers; hug-content pill rows; inline section-heading rows; an optional per-row subtitle beneath the label (which wraps to its own line count); vertically-centered row content; dynamic per-row height so a wrapped multi-line label or subtitle grows its row instead of clipping; a windowed-items mode so the app can supply only the visible slice of a huge list; opt-in RTL row mirroring; optional 1px row separators, a swipe-revealed trailing action per row, toggle rows drawn as checkbox boxes, and selection underlines that fit the label width (underlineFitsText) instead of spanning the row. A row can carry a valueIcon (a BitmapRef status mark in the value slot, drawn in the row’s ink so it inverts when selected) and a per-row bold label; a partial preview row at the bottom of a list accepts taps on its visible part. |
+| `capsuleSlider / sliderRow / tileGrid / sheet` | Control-center building blocks: a stadium-capsule brightness-style slider, a labeled −/capsule/+ slider row (optional decrementIcon / incrementIcon replace the step labels), a grid of quick-setting tiles, and a pull-down/bottom sheet chrome (sheetContentRect() gives the body). |
+| `keyGrid / keyboard / textField` | A KeyKind key grid with glyph art, a data-driven on-screen keyboard (built-in QWERTY / AZERTY / QWERTZ / Spanish layouts, four ЙЦУКЕН Cyrillic layouts — Russian, Ukrainian, Belarusian, Kazakh — a Greek layout (vowels hold to their tonos form), and Hebrew and Arabic RTL layouts, Shift + symbols, a localized OK label, per-key long-press alternates shown as a corner hint, an optional script-switch key drawn as a globe glyph for apps that reach more than one script, an optional prepended number row, Spanish accent keys (á é í ó ú ü), outlined keys and uniform key widths by default, an optional panel background fill, and an automatic, panel-responsive height that reserves headroom for the corner alt hints; layouts expand on demand from a compact description into a caller-owned KeyboardLayoutBuffer, so a build links ~2 KB instead of the full expanded tables; qwertyKeyboard is the QWERTY wrapper), and a single-line field with a chunk-measured cursor for long URLs/passphrases (masking stays app-side) plus an optional selection highlight — a [selStart, selEnd) byte range drawn as a dithered band behind the text so 1-bit glyphs stay legible without inverting. |
+| `keyGridReadoutLayout` | Shared geometry for a number pad with a value readout and a separate delete button. In a wide (landscape) body it can place the readout beside the grid so the keys get the full height, and falls back to a readout above the grid in portrait or when a long value would squeeze the keys. |
 | `textArea` | A multi-line scrollable writing canvas (the editor body). The app owns the text buffer and caret offset; it word-wraps, draws the window of lines from topLine, and an optional caret. textAreaMeasure() / textAreaTopLineFor() keep the caret on screen, mirroring lists. |
 | `readerChrome / tapZones` | Reader surfaces: top/bottom reading chrome (title + progress label/bar) and page tap zones (prev / menu / next) with swipe routing. |
 | `bookCard / coverGrid` | Library surfaces: a cover + title/author/meta + progress row, and a cover-art grid for visual selection (a fixed array, or a CoverGridItemProvider callback that supplies items lazily by index; EqualWidth / SpaceBetween columns and configurable label alignment). |
-| `optionDialog / popup / messagePanel / toast / contextMenu` | Overlays: a titled option dialog (caption + multi-line headline + body; per-option fixed width for square buttons, and a reserved content band the caller draws a slider/preview into), a bare popup panel (PopupProps sets size and alignment) with an optional dithered scrim, an empty/error/loading message panel with retry, a static e-paper-safe toast, and a long-press command menu. |
+| `optionDialog / popup / messagePanel / toast / contextMenu` | Overlays: a titled option dialog (caption + multi-line headline + body; per-option fixed width for square buttons, a reserved content band the caller draws a slider/preview into, and a scrollable window of vertical options — visibleOptions / firstOption with a scroll bar — for long choice lists), a bare popup panel (PopupProps sets size and alignment) with an optional dithered scrim, an empty/error/loading message panel with retry, a static e-paper-safe toast, and a long-press command menu. |
 | `metricCard / progressBar` | Statistics value/label cells and horizontal bar charts (minFill keeps tiny values visible). |
 | `batteryIndicator` | Battery glyph; triangle-built lightning bolt while charging, or an app-supplied icon. |
 | `header / gestureBar` | Section headers (with an optional leading back button for sub-screen nav chrome — see navHeader, plus optional battery + clock status chrome in the band, reserved so the title never runs under either) and button-hint bars. |
@@ -2322,7 +2433,7 @@ For teams mapping from LVGL, the equivalent FreeInkUI surface in e-paper-specifi
 | Label | Primitive: DrawTarget::text; used by header, statusBar, rows, dialogs |
 | Image / canvas / line | Primitive: bitmap, fill, stroke, line, triangle; DisplayTarget renders into the 1-bit framebuffer |
 | Button | button, gestureBar, FooterAction / FooterProps |
-| Button matrix / keyboard | keyGrid, keyboard, qwertyKeyboard — built-in Latin (QWERTY, AZERTY, QWERTZ, Spanish), Cyrillic (Russian, Ukrainian, Belarusian, Kazakh) and Hebrew + Arabic (RTL) layouts, with a script-switch key |
+| Button matrix / keyboard | keyGrid, keyboard, qwertyKeyboard — built-in Latin (QWERTY, AZERTY, QWERTZ, Spanish), Cyrillic (Russian, Ukrainian, Belarusian, Kazakh), Greek and Hebrew + Arabic (RTL) layouts, with a script-switch key |
 | Checkbox | checkbox |
 | Switch | toggleRow |
 | Slider | slider; discrete setting changes use stepperRow |
@@ -2440,6 +2551,40 @@ Lucide is vendored as a **git submodule** at `libs/assets/Icons/lucide` (run `gi
 ## In FreeInkUI
 
 [FreeInkUI](https://freeink.org/docs/lib-ui) components take icons as borrowed asset references and draw them through the draw target's `bitmap()` primitive, which carries the same `CW90` / `R180` / `CCW90` rotation parameter as the rest of the UI — so icons rotate with side-bezel chrome and follow whole-screen orientation for free.
+
+---
+
+# ProgressiveJpeg
+
+> Full-resolution grayscale decode of progressive JPEGs, with the store in PSRAM.
+
+Group: Libraries · URL: https://freeink.org/docs/lib-jpeg
+
+A full-resolution grayscale decoder for **progressive (SOF2) JPEGs** — the kind most baseline-only embedded decoders reject, and common in book covers. It emits 8-bit luma rows through a callback, so any scaler or ditherer can consume them. An opt-in library under `libs/assets/ProgressiveJpeg` with no dependencies.
+
+Every scan of a progressive JPEG refines coefficients for the whole image, so the luma DCT coefficients are held for the entire frame (about 2 bytes per pixel) until the last scan, and rows are emitted after that. On ESP32 that store is allocated from **PSRAM only**, so a board without PSRAM gets `OutOfMemory` from `begin()` and can fall back to a smaller decode. Chroma is parsed to keep the bitstream in sync but not stored: output is luma only.
+
+## API
+
+| Member | Description |
+| --- | --- |
+| `begin(ReadFn read, void* ctx) → Status` | Read the stream up to its frame header and allocate the coefficient store. Unsupported for anything but a progressive Huffman JPEG. |
+| `width() / height()` | Image dimensions, valid after begin(). |
+| `storeBytes(w, h, hmax = 2, vmax = 2) → size_t` | Static: the bytes begin() needs for a w × h image, to check before committing. |
+| `decode(ReadFn read, void* ctx, RowFn row, void* user) → Status` | Decode the whole stream from its first byte (rewind the source after begin()), then emit rows 0..height-1 in order. |
+| `ReadFn: int32_t (*)(void* ctx, uint8_t* dst, uint32_t n)` | Fill dst with up to n bytes; return the count, 0 at end of data, < 0 on error. |
+| `RowFn: bool (*)(void* user, uint16_t y, const uint8_t* row, uint16_t width)` | One output row of 8-bit luma values; return false to stop. |
+| `Status` | Ok, IoError, ParseError, Unsupported, OutOfMemory or Stopped. |
+
+```cpp
+#include <ProgressiveJpeg.h>
+
+freeink::ProgressiveJpeg jpeg;
+if (jpeg.begin(readFile, &file) == freeink::ProgressiveJpeg::Status::Ok) {
+  file.seek(0);                        // decode() starts from the first byte
+  jpeg.decode(readFile, &file, onRow, &scaler);
+}
+```
 
 ---
 
@@ -2651,15 +2796,18 @@ Group: Reference · URL: https://freeink.org/docs/repository-layout
 Every library is a self-contained PlatformIO library under `libs/`, grouped by domain. You depend on each one by symlink in your `platformio.ini`.
 
 ```
+CMakeLists.txt                 registers the SDK as an ESP-IDF component
+idf/                           Arduino API shim (Arduino.h, SPI.h, Wire.h) for ESP-IDF builds
 libs/
   assets/Icons/                freeink::Icon format + vendored Lucide SVGs + generator
+  assets/ProgressiveJpeg/      progressive (SOF2) JPEG decoder — grayscale rows, PSRAM store
   display/FreeInkDisplay/      facade + EInkDisplay shim + per-controller drivers + LUTs
   hardware/BoardConfig/        board profiles & capability descriptors
   hardware/BoardT5S3/          LilyGo T5 S3 board support (PCA9535 expander, TPS65185 PMIC)
   hardware/BoardPaperS3/       M5 PaperS3 board support (plain-GPIO EPD rails, PMS150G latch)
   hardware/XteinkDetect/       runtime X3/X4 + display-controller detection (bus fingerprint)
-  hardware/InputManager/       buttons + capacitive touch (CHSC6x, GT911)
-  hardware/BatteryMonitor/     ADC / I²C gauge (BQ27220, CW2017) / AXP2101 + M5PM1 PMIC telemetry
+  hardware/InputManager/       buttons + capacitive touch (CHSC6x, GT911, FT6336, GSLX680, CST816S, TMA525C)
+  hardware/BatteryMonitor/     ADC / I²C gauge (BQ27220, CW2017, CW2015) / AXP2101 + M5PM1 PMIC telemetry
   hardware/SDCardManager/      SD storage (SdFat-over-SPI or native SDMMC)
   hardware/UsbMassStorage/     expose the SD card over USB (mass storage or serial)
   hardware/MemoryManager/      on-demand RAM reclaim (cache sinks, pressure watermarks)
@@ -2673,7 +2821,7 @@ libs/
   hardware/Microphone/         PDM mic capture (Sticky)
   hardware/Rtc/                PCF8563 / DS3231 real-time clock (Sticky, X3)
   hardware/EnvironmentSensor/  SHT40 temperature + humidity (Sticky)
-  hardware/Imu/                LSM6DS3TR-C 6-axis IMU (Sticky)
+  hardware/Imu/                LSM6DS3TR-C / QMI8658 / BMI270 / SC7A20H motion sensors
   network/SecureNet/           wolfSSL TLS 1.3 client + HTTP shim + resumable fetch (opt-in)
   network/Opds/                OPDS 1.x/2.0 catalog client (browse + download books)
   network/CatalogList/         streaming WebDAV / JSON directory-listing parsers

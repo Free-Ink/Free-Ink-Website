@@ -23,7 +23,15 @@ export default function BatteryMonitor() {
         fuel-gauge block reports SoC directly, and which also owns the board's EPD rail) — and ignores the
         ADC pin/divider. Config comes from <Code>BoardConfig::ACTIVE.batteryGauge</Code>, and gauge-vs-ADC
         is chosen at <em>runtime</em> (gauge address non-zero), so X3 (gauge) and X4 (ADC) work from one
-        C3 binary.
+        C3 binary. The EEGO A4's <strong>CW2015</strong> is probed once at runtime: when it answers, the
+        gauge is woken and its battery profile checked (and re-uploaded if empty or different); when it
+        doesn't, the ADC pin is used.
+      </P>
+      <P>
+        On the Boox Picco, ADC readings pass through a small retained estimate that filters isolated
+        voltage spikes and smooths the jump when power is connected or removed, while keeping low-battery
+        readings responsive. Sampling stays caller-driven, with no timers or allocations, and levels are
+        reported in one-percent steps.
       </P>
       <P>
         The charge-status pin's polarity is configurable per board
@@ -58,7 +66,7 @@ export default function BatteryMonitor() {
         rows={[
           ['readStatus() → Status', 'Read every battery field the active board can report, in one call. Per-field validity flags distinguish a valid false/zero from unsupported or failed I/O (see below).'],
           ['readPercentage()', 'Estimated charge, 0–100.'],
-          ['readPercentageChecked(uint16_t& out) → bool', 'Like readPercentage(), but returns false on a transient I²C-gauge / PMIC failure and leaves out unchanged (caller keeps its last good value). The ADC path always succeeds.'],
+          ['readPercentageChecked(uint16_t& out) → bool', 'Like readPercentage(), but returns false on a transient I²C-gauge / PMIC failure and leaves out unchanged (caller keeps its last good value). The Picco also rejects a missing or implausible ADC voltage rather than reading it as empty.'],
           ['readMillivolts() / readVolts()', 'Battery voltage in mV / volts (ADC paths account for the divider).'],
           ['isCharging()', 'Charge state: the ADC charge-status pin, or a charger IC (BQ25896 CHRG_STAT), or — on a gauge board with no charger IC (e.g. X3) — the sign of the gauge’s Current() (BQ27220, positive = charging).'],
           ['isExternalPowerPresent(bool* known = nullptr) → bool', 'Whether the external/USB rail is physically present (BQ25896 VBUS_STAT + PG_STAT) — distinct from isCharging(). known reports whether the board can observe it at all; charger-IC-dependent.'],
@@ -81,6 +89,8 @@ export default function BatteryMonitor() {
           ['millivolts / millivoltsKnown', 'Battery voltage in mV, and whether it was read.'],
           ['charging / chargingKnown', 'Active-charge state, and whether it is reportable (unknown on the PM1 — no charge-phase bit).'],
           ['externalPower / externalPowerKnown', 'Whether a USB/DC supply is present (PM1: VIN or 5VINOUT above threshold, or the PWR_SRC report).'],
+          ['chargeComplete / chargeCompleteKnown', 'Whether the charger reports a finished charge, and whether the board can observe it.'],
+          ['chargerStatus', 'The raw charger status register, or −1 when not sampled or unknown.'],
           ['pm1VinMv / pm1VinOutMv / pm1PowerSource', 'Raw M5PM1 diagnostics — DC input mV, USB-C rail mV, and the PWR_SRC field; −1 on non-PM1 boards or failed I/O.'],
         ]}
       />

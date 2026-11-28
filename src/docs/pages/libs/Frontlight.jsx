@@ -18,9 +18,16 @@ export default function Frontlight() {
           ['on() / off()', 'Toggle the light.'],
           ['setBrightness(uint8_t percent)', 'Brightness 0–100, mapped through a perceptual gamma curve (≈1.66) so equal steps look evenly spaced rather than crowding at the top.'],
           ['setColorTemperature(uint8_t warmPercent)', 'Warm/cool mix 0–100.'],
-          ['present() / brightness()', 'Whether a frontlight exists; current brightness. On the EEGO A4 the backlight is optional per unit, so present() reflects a runtime I²C probe.'],
+          ['present() / brightness()', 'Whether a frontlight exists; current brightness. On the EEGO A4 the backlight is optional per unit, so present() reflects a runtime I²C probe, and a unit the stock firmware lists as unlit reports no frontlight even when the controller answers.'],
+          ['prepareForDeepSleep()', 'Park the light for deep sleep on any board: stop the PWM, then drive and latch the output pin(s) at the LED’s inactive level so it survives the sleep (correct on active-low lights too). Call it on the way into deep sleep, before the rails go down; begin() releases the hold on the next boot.'],
         ]}
       />
+      <P>
+        <Code>off()</Code> alone isn't enough before deep sleep: it writes a zero duty, but the pad is
+        still owned by LEDC and sleep entry floats it, so what the light does then depends on an external
+        pull. A frontlight left lit is the largest load a sleeping reader can carry, so{' '}
+        <Code>prepareForDeepSleep()</Code> drives it off rather than assuming it.
+      </P>
 
       <H2>Light sleep</H2>
       <P>

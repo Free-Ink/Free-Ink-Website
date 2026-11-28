@@ -5,9 +5,9 @@ export default function Imu() {
     <>
       <Lead>
         Motion over I²C, described by <Code>BoardConfig::ACTIVE.sensors</Code> and selected per board by{' '}
-        <Code>ImuType</Code>. Two <strong>6-axis</strong> (accel + gyro) parts — the ST{' '}
-        <strong>LSM6DS3TR-C</strong> (Sticky) and the <strong>QMI8658</strong> (Xteink X3, X4 Classic,
-        Waveshare 3.97″, Boox Picco) — plus the 3-axis accelerometer <strong>SC7A20H</strong> (Metalio
+        <Code>ImuType</Code>. Three <strong>6-axis</strong> (accel + gyro) parts — the ST{' '}
+        <strong>LSM6DS3TR-C</strong> (Sticky), the <strong>QMI8658</strong> (Xteink X3, X4 Classic,
+        Waveshare 3.97″, Boox Picco) and the Bosch <strong>BMI270</strong> (M5 Paper Mono) — plus the 3-axis accelerometer <strong>SC7A20H</strong> (Metalio
         E-Ink 4), whose gyro fields read zero. Gated by <Code>FREEINK_CAP_IMU</Code>, which defaults on
         for the <A href="/docs/devices">X3</A>, Sticky, X4 Classic, Waveshare 3.97″, Metalio and Picco, and
         off elsewhere; inert on boards with no IMU.
@@ -19,6 +19,13 @@ export default function Imu() {
         <Code>read()</Code> returns one <Code>Sample</Code> already scaled to physical units —
         acceleration in g and angular rate in degrees/second — so the app gets usable values regardless
         of which part is fitted.
+      </P>
+      <P>
+        The <strong>BMI270</strong> samples nothing after a power cycle until Bosch's 8&nbsp;KiB
+        configuration file has been streamed to it (about 0.8&nbsp;s on a 100&nbsp;kHz bus). So{' '}
+        <Code>begin()</Code> only identifies the part and leaves it suspended; the upload runs on the
+        first <Code>wake()</Code> or <Code>read()</Code>, and boards that never use the IMU don't pay for
+        it. A custom profile with a BMI270 must also build with <Code>-DFREEINK_IMU_BMI270=1</Code>.
       </P>
 
       <H2>API</H2>

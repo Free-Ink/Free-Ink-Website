@@ -34,7 +34,7 @@ const FEATURES = [
   {
     icon: LightBulbIcon,
     title: 'Touch and frontlight built in',
-    body: 'Capacitive touch for CHSC6x and GT911 controllers, plus PWM frontlight with warm / cool control. The InputManager exposes raw touch points and the app owns rotation.',
+    body: 'Capacitive touch across six controller families, with multi-touch gestures, plus PWM and I²C frontlights with warm / cool control. The InputManager exposes raw touch points and the app owns rotation.',
   },
   {
     icon: ShieldIcon,
@@ -46,19 +46,20 @@ const FEATURES = [
 // Supported devices, pulled from the SDK README's device matrix.
 const DEVICES = [
   { name: 'Xteink X4', mcu: 'ESP32-C3', controller: 'SSD1677', panel: '800×480 B/W + 4-level gray' },
-  { name: 'Xteink X4 Pro', mcu: 'ESP32-S3', controller: 'SSD1677 / UC8179', panel: '800×480 B/W, GT911 touch, warm/cool frontlight' },
-  { name: 'Xteink X4 Classic', mcu: 'ESP32-S3', controller: 'SSD1677 / UC8179', panel: '800×480 B/W, 7-key nav, CW2017 gauge, SDMMC' },
+  { name: 'Xteink X4 Pro', mcu: 'ESP32-S3', controller: 'SSD1677 / UC8179 / UC8279', panel: '800×480 B/W, GT911 touch, warm/cool frontlight' },
+  { name: 'Xteink X4 Classic', mcu: 'ESP32-S3', controller: 'SSD1677 / UC8179 / UC8279', panel: '800×480 B/W, 7-key nav, CW2017 gauge, SDMMC' },
   { name: 'Xteink X3', mcu: 'ESP32-C3', controller: 'UC8253 / UC8279', panel: '792×528 B/W + 4-level gray' },
   { name: 'Silkscreen', mcu: 'ESP32-S3', controller: 'SSD1677', panel: '800×480 B/W + gray, frontlight' },
   { name: 'M5Stack PaperColor', mcu: 'ESP32-S3', controller: 'ED2208', panel: '400×600 Spectra-6 color' },
   { name: 'Murphy M3', mcu: 'ESP32-S3', controller: 'UC8253', panel: '240×416 B/W, touch + frontlight' },
   { name: 'Murphy M4', mcu: 'ESP32-S3', controller: 'SSD1677', panel: '800×480 B/W, FT6336U touch, 5-key, warm/cool frontlight' },
   { name: 'LilyGo T5 S3', mcu: 'ESP32-S3', controller: 'ED047TC1', panel: '960×540 16-gray, touch, I²C gauge' },
-  { name: 'Sticky', mcu: 'ESP32-S3', controller: 'SSD1677', panel: '3.97″ 800×480 B/W, GT911 touch, sensor suite' },
+  { name: 'Sticky', mcu: 'ESP32-S3', controller: 'SSD1677 / SSD2677', panel: '3.97″ 800×480 B/W + 4-gray, GT911 touch, sensor suite' },
   { name: 'M5Paper v1.1', mcu: 'ESP32 (classic)', controller: 'IT8951E', panel: '540×960 16-gray, GT911 touch' },
   { name: 'M5 Paper Mono', mcu: 'ESP32-S3', controller: 'SSD1677', panel: '800×480 B/W + 3-gray, FT6336 touch, frontlight, mic' },
   { name: 'M5 PaperS3', mcu: 'ESP32-S3', controller: 'ED047TC1', panel: '4.7″ 960×540 16-gray, GT911 touch (raw parallel)' },
   { name: 'EEGO A4', mcu: 'ESP32-S3', controller: 'UC8279C', panel: '768×552 4-gray, GSLX680 touch, warm/cool frontlight' },
+  { name: 'Seeed reTerminal E1001', mcu: 'ESP32-S3', controller: 'UC8179', panel: '7.5″ 800×480 B/W, 3-key nav' },
   { name: 'Waveshare 3.97″', mcu: 'ESP32-S3', controller: 'SSD1677', panel: '800×480 B/W, AXP2101 PMIC, RTC + IMU' },
   { name: 'Metalio E-Ink 4', mcu: 'ESP32-S3', controller: 'SSD1677', panel: '800×480 B/W, CST816S touch, audio + mic, haptics, 4G modem' },
   { name: 'OnePage', mcu: 'ESP32-C61', controller: 'SSD1677', panel: '800×480 B/W, key nav' },

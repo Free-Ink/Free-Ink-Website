@@ -25,7 +25,9 @@ export default function Catalog() {
           ['fetchPublication(docUrl, OpdsPublication& out) → bool', 'Fetch + parse a single publication document.'],
           ['resolveIndirect(docUrl, outDownloadUrl, outIsEpub) → bool', 'Resolve an indirect-acquisition link down to a real download URL.'],
           ['fetchSearchTemplate(descUrl, outTemplate) → bool', 'Fetch an OpenSearch description and return its URL template.'],
-          ['downloadAuth() → HttpAuth', 'The auth to hand a downloader for the actual EPUB fetch.'],
+          ['downloadAuth(url) → HttpAuth', 'The auth to hand a downloader for the actual EPUB fetch at url. Basic credentials are only given for the configured server’s origin.'],
+          ['authenticateDownload(url) → bool', 'After a same-origin download answers 401, renew the token or log in once (Basic or OAuth), then retry. The caller checks the URL belongs to its configured server and bounds retries to one.'],
+          ['tokensDirty() → bool', 'True when fetchFeed() or authenticateDownload() changed or cleared token state during a 401 handshake; persist it before the next operation.'],
         ]}
       />
 
@@ -44,6 +46,13 @@ export default function Catalog() {
           ['error() / truncated() / isOpds2()', 'Parse state and which dialect was seen.'],
         ]}
       />
+      <P>
+        The parser is created once the response is flowing, when TLS has already split the heap, so entry
+        storage is sized to what fits: <Code>reserveFeedEntries()</Code> reserves up to the entry cap from
+        the largest free block (internal DRAM or PSRAM) and returns the limit, and parsing stops appending
+        there instead of reallocating, so a long feed is cut short at the limit rather than aborting on
+        a failed allocation. On an ESP32-S3 the reserve counts PSRAM as well as internal DRAM.
+      </P>
       <P>
         An <Code>OpdsEntry</Code> is one row — a nav link or a book — carrying <Code>title</Code>,{' '}
         <Code>author</Code>, <Code>href</Code>, <Code>coverHref</Code>, <Code>description</Code>, and two

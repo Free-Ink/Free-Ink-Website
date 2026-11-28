@@ -50,7 +50,29 @@ export default function Networking() {
         abort callback is now honored <strong>during connect</strong> too — threaded into DNS / TCP / TLS
         handshake, not just the read loop — so a cancel takes effect immediately.{' '}
         <Code>getUniqueHeader(name)</Code> returns a pointer straight into the stored response headers (no
-        copy), or null when the header is absent or duplicated — a cheap read for a single expected header.
+        copy), or null when the header is absent or duplicated — a cheap read for a single expected header;{' '}
+        <Code>getCombinedHeader(name)</Code> joins a list-valued field such as{' '}
+        <Code>WWW-Authenticate</Code>.
+      </P>
+      <P>
+        <strong>Uploads stream too.</strong> <Code>sendRequestStream(method, length, reader, context, onData)</Code>{' '}
+        sends a known-length body from an offset-based <Code>BodyReader</Code> callback through a fixed
+        256-byte buffer, so a file can be uploaded without assembling it in RAM. A retry on a stale
+        keep-alive connection restarts the reader at offset zero, and streamed uploads never follow
+        redirects, so credentials and data aren't replayed to another destination. An optional{' '}
+        <Code>connect()</Code> opens the connection before <Code>addHeader()</Code>, keeping large headers
+        (a few-KB cookie) out of the heap while the TLS handshake needs its working set, and{' '}
+        <Code>setReserveFullRecord(true)</Code> lends wolfSSL a full-record buffer for the length of a
+        bulk download.
+      </P>
+      <P>
+        The client is also stricter about what it accepts. Response headers share one{' '}
+        <strong>8&nbsp;KiB budget and a 64-field limit</strong> (only an oversized{' '}
+        <Code>Content-Security-Policy</Code> line is drained rather than rejected). A redirect to another
+        origin <strong>clears Basic credentials and caller headers</strong>. URL parsing drops userinfo
+        and validates the port, so the host dialed is always the host the credentials were scoped to. And{' '}
+        <Code>hostResolves()</Code> checks DNS first, so a name that doesn't resolve fails at once instead
+        of waiting out the connect timeout.
       </P>
       <P>
         For large downloads over a flaky link, the header-only <Code>fetchResumable()</Code> wraps the

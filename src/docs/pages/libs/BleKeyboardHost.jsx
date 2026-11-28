@@ -43,13 +43,15 @@ lib_deps =
           ['poll()', 'Drive auto-reconnect and key auto-repeat; call each loop.'],
           ['popKey(KeyEvent& ev) → bool', 'Drain the next translated key. ev.special is a SpecialKey (PageDown, arrows…); ev.ch is printable input.'],
           ['startScan(uint32_t ms) / deviceCount() / device(i)', 'Scan for peripherals; each DiscoveredDevice carries addr, name, rssi, hid, connectable (and hasName).'],
-          ['connect(addr) / isConnected() / connectedAddr()', 'Async connect; isConnected() flips when the link is ready. connectedAddr() names the peer actually on the live link — which can differ from the one you asked for (auto-reconnect may pick another bond).'],
+          ['connect(addr) / isConnected() / connectedAddr()', 'Async connect; isConnected() flips when the link is ready. connectedAddr() names the peer actually on the live link — which can differ from the one you asked for (auto-reconnect may pick another bond). connect() first ends an attempt still in progress (usually milliseconds, at most about 8.5 s) and returns false if it couldn’t.'],
           ['armSelectedPeerReconnect(addr) → bool', 'Retry one chosen bonded peer only (≤6 attempts, 4 s apart, ≤120 s total), with no fallback to other bonds. Refused if not bonded, before begin(), or while already scanning/connecting/connected.'],
+          ['armBondedReconnect(PickPolicy policy, const char* priorityAddr) → bool', 'Reconnect to whichever bonded peer is switched on: a passive scan connects to a bond heard advertising. PickPolicy::First takes the first one heard; Priority waits up to 3 s for priorityAddr before taking another. New 5 s scans start for up to 120 s after arming, and again after a link drops. Refused before begin(), with no bonds, or during the app’s own scan; connect(), disconnect(), startScan(), armSelectedPeerReconnect() and end() cancel it.'],
+          ['firstSavedBond(PairedHidDevice& out) → bool', 'The first saved bond, loaded from flash even with the radio off — for deciding whether to bring BLE up at all. False when there is none.'],
           ['popRawButton(RawButtonEvent& out) → bool', 'Drain the next raw button edge decoded from the HID report bytes — for remotes whose buttons you want untranslated. Apps that never call it are unaffected.'],
           ['releaseScanResults()', 'Reclaim scan RAM once connected.'],
           ['pairedCount() / paired(i) / forget(addr)', 'Enumerate and remove stored bonds.'],
           ['takePairingPasskey()', 'When a peripheral requires passkey pairing, returns the six-digit code to show the user.'],
-          ['end(uint32_t timeoutMs = 1000)', 'Full NimBLE teardown within a time budget (capped 2 s). If it can’t finish it deletes nothing and returns false (isStopping() stays true) — it never deletes a busy task; end(0) never waits.'],
+          ['end(uint32_t timeoutMs = 1000)', 'Full NimBLE teardown within a time budget (capped 2 s). If it can’t finish it deletes nothing and returns false (isStopping() stays true) — it never deletes a busy task; end(0) never waits. Safe to call from more than one task: while one end() runs, another returns false at once.'],
           ['remoteButtonProfileIndex(name) → int', 'Match a connected remote by device-name prefix to a built-in RemoteButtonProfile (e.g. “Free3”, “BOOX Keypage”) in kRemoteButtonProfiles, or −1. Opt-in metadata: the app maps each popRawButton() code to a logical RemoteKey itself, so raw identities stay stable and user re-bindings survive.'],
         ]}
       />
@@ -95,8 +97,11 @@ void loop() {
       <H2>Memory</H2>
       <P>
         All storage is fixed-capacity — discovered devices (<Code>kMaxDiscovered</Code> = 24), bonds
-        (<Code>kMaxBonds</Code> = 4), and the key ring (<Code>kKeyQueueLen</Code> = 16) — with one active
-        connection and no <Code>std::vector</Code> / heap in the hot path. Configure NimBLE central-only,
+        (<Code>kMaxBonds</Code> = 4), the key ring (<Code>kKeyQueueLen</Code> = 16) and the raw button
+        ring (<Code>kRawQueueLen</Code> = 17) — with one active
+        connection and no <Code>std::vector</Code> / heap in the hot path. The bonded-reconnect scan is
+        passive, keeps advertisers out of the device list, and turns on the controller's duplicate filter
+        to cut repeat reports. Configure NimBLE central-only,
         single-connection to keep its static footprint small on the C3.
       </P>
     </>

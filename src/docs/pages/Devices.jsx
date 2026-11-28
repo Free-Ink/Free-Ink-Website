@@ -14,8 +14,8 @@ export default function Devices() {
         head={['Device', 'MCU', 'Controller', 'Panel']}
         rows={[
           ['Xteink X4', 'ESP32-C3', 'SSD1677', '800×480 B/W + 4-level gray'],
-          ['Xteink X4 Pro', 'ESP32-S3', 'SSD1677 / UC8179', '800×480 B/W, GT911 touch, warm/cool frontlight, PCF8563 RTC, CW2017 gauge, SDMMC SD, USB MSC'],
-          ['Xteink X4 Classic', 'ESP32-S3', 'SSD1677 / UC8179', '800×480 B/W, 7 discrete keys (no touch), CW2017 gauge, BM8563 RTC, QMI8658 IMU, SDMMC SD'],
+          ['Xteink X4 Pro', 'ESP32-S3', 'SSD1677 / UC8179 / UC8279', '800×480 B/W, GT911 touch, warm/cool frontlight, PCF8563 RTC, CW2017 gauge, SDMMC SD, USB MSC'],
+          ['Xteink X4 Classic', 'ESP32-S3', 'SSD1677 / UC8179 / UC8279', '800×480 B/W, 7 discrete keys (no touch), CW2017 gauge, BM8563 RTC, QMI8658 IMU, SDMMC SD'],
           ['Xteink X3', 'ESP32-C3', 'UC8253 / UC8279', '792×528 B/W + 4-level gray, BQ27220 I²C gauge, DS3231 RTC, QMI8658 IMU'],
           ['Silkscreen', 'ESP32-S3', 'SSD1677', '800×480 B/W + gray, frontlight, SDMMC SD'],
           ['M5Stack PaperColor', 'ESP32-S3', 'ED2208', '400×600 Spectra-6 color, built-in speaker (ES8311 + AW8737A amp), 2× RGB LEDs'],
@@ -23,14 +23,15 @@ export default function Devices() {
           ['Murphy M4', 'ESP32-S3', 'SSD1677', '800×480 B/W, FT6336U touch, 5-key nav, warm/cool frontlight, SDMMC SD, ADC battery'],
           ['LilyGo T5 S3', 'ESP32-S3', 'ED047TC1 (raw parallel)', '960×540 16-gray, GT911 touch, backlight, I²C gauge'],
           ['M5Paper v1.1', 'ESP32 (classic)', 'IT8951E', '540×960 16-gray ED047TC1, GT911 touch, GPIO35 ADC battery'],
-          ['Sticky', 'ESP32-S3', 'SSD1677', '3.97" 800×480 B/W, GT911 touch, PDM mic, RTC + temp/humidity + IMU, BQ27220 gauge, buzzer'],
-          ['M5 Paper Mono', 'ESP32-S3', 'SSD1677', '800×480 B/W + 3-gray, FT6336 touch, frontlight, PDM mic, buzzer, RGB LED, RX8130 RTC, SDMMC SD'],
+          ['Sticky', 'ESP32-S3', 'SSD1677 / SSD2677', '3.97" 800×480 B/W + 4-gray, GT911 touch, PDM mic, RTC + temp/humidity + IMU, BQ27220 gauge, buzzer'],
+          ['M5 Paper Mono', 'ESP32-S3', 'SSD1677', '800×480 B/W + 3-gray, FT6336 touch, frontlight, PDM mic, buzzer, RGB LED, RX8130 RTC, BMI270 IMU, SDMMC SD'],
           ['M5 PaperS3', 'ESP32-S3', 'ED047TC1 (raw parallel)', '4.7" 960×540 16-gray, GT911 touch-only, buzzer, BM8563 RTC, SPI SD'],
-          ['EEGO A4', 'ESP32-S3', 'UC8279C', '768×552 4-gray, GSLX680 touch, LM3630A warm/cool frontlight, PCF8563 RTC, ADC battery, SPI SD'],
+          ['EEGO A4', 'ESP32-S3', 'UC8279C', '768×552 4-gray, GSLX680 multi-touch, LM3630A warm/cool frontlight, PCF8563 RTC, CW2015 gauge or ADC battery, SPI SD'],
+          ['Seeed reTerminal E1001', 'ESP32-S3', 'UC8179', '7.5" 800×480 B/W, 3 keys (no touch), PCF8563 RTC, ADC battery, SPI SD'],
           ['Waveshare 3.97"', 'ESP32-S3', 'SSD1677', '800×480 B/W, AXP2101 PMIC (battery + power), PCF85063 RTC, QMI8658 IMU, SDMMC SD'],
           ['OnePage', 'ESP32-C61', 'SSD1677', '800×480 B/W, ADC-ladder + side keys (no touch), ADC battery, SPI SD'],
           ['Metalio E-Ink 4', 'ESP32-S3', 'SSD1677', '800×480 B/W, CST816S touch, BQ27220 gauge, PCF8563 RTC, SC7A20H IMU, vendor audio + mic module, haptics, 4G modem, SDMMC SD'],
-          ['Boox Picco', 'ESP32-S3', 'SSD1677 / SSD2677', '800×480 B/W + 4-gray, TMA525C touch, warm/cool I²C frontlight, ADC battery + SGM41562 charger, PCF8563 RTC, QMI8658 IMU, SDMMC SD'],
+          ['Boox Picco', 'ESP32-S3', 'SSD1677 / SSD2677', '800×480 B/W + 4-gray, TMA525C multi-touch, warm/cool I²C frontlight, ADC battery + SGM41562 charger, PCF8563 RTC, QMI8658 IMU, SDMMC SD'],
         ]}
       />
       <P>
@@ -40,7 +41,7 @@ export default function Devices() {
         build their own binary, selected with a board macro. A build targets exactly one of{' '}
         <strong>four MCU families</strong> — ESP32-C3 (X3/X4), ESP32-C61 (OnePage), ESP32-S3 (X4 Pro, X4
         Classic, Silkscreen, PaperColor, Murphy M3/M4, LilyGo, Sticky, Paper Mono, PaperS3, EEGO A4,
-        Waveshare 3.97″, Metalio E-Ink 4, Boox Picco) or classic ESP32 (M5Paper v1.1) — and <Code>BoardConfig</Code> rejects mixing
+        Waveshare 3.97″, Metalio E-Ink 4, Boox Picco, reTerminal E1001) or classic ESP32 (M5Paper v1.1) — and <Code>BoardConfig</Code> rejects mixing
         families at compile time.
       </P>
       <P>
@@ -51,8 +52,8 @@ export default function Devices() {
         native 1-bit SDMMC storage, and host transfer over USB — as mass storage (with{' '}
         <Code>hostSuspended()</Code> so the app can end a session on host sleep or cable pull) or a serial
         transport. The panel controller <strong>varies by production
-        batch</strong> — original units carry the SSD1677, newer ones a UC8179 (an UltraChip part on the
-        same glass and pinout) — so the firmware fingerprints the live display bus at boot and promotes
+        batch</strong> — original units carry the SSD1677, newer ones a UC8179 or UC8279 (UltraChip parts
+        on the same glass and pinout) — so the firmware fingerprints the live display bus at boot and promotes
         to the matching driver via <A href="/docs/lib-detect">XteinkDetect</A>'s{' '}
         <Code>applyXteinkDisplayController()</Code> before <Code>begin()</Code>.
       </P>
@@ -77,7 +78,8 @@ export default function Devices() {
         switch the EPD, frontlight (AW9967 boost driver) and microSD rails, so those GPIO fields stay
         unassigned and a consumer board-support library (<Code>PaperMonoBoard.h</Code> /{' '}
         <Code>M5Ioe1.h</Code>) supplies the power hooks. FT6336 capacitive touch, a PDM mic, a passive
-        buzzer, a discrete RGB LED, an RX8130 RTC and native SDMMC storage round out the profile.
+        buzzer, a discrete RGB LED, an RX8130 RTC, a <strong>BMI270</strong> IMU (through{' '}
+        <A href="/docs/lib-imu">Imu</A>) and native SDMMC storage round out the profile.
       </P>
       <P>
         Silkscreen reuses the X4's SSD1677 panel on an ESP32-S3, adding a warm/cool frontlight and{' '}
@@ -106,7 +108,9 @@ export default function Devices() {
         framebuffer and the <Code>Uc8253MurphyDriver</Code> rotates each plane into controller RAM on
         write. It loads dual waveform banks — a full 3-phase (ghost-clearing) LUT and a
         destination-drive-only fast LUT — and promotes a fast refresh to a full one every few refreshes
-        to keep ghosting in check. CHSC6x touch, a PWM frontlight, an ES8388-compatible I2S audio
+        to keep ghosting in check. The panel stores no gray waveforms, but building with{' '}
+        <Code>-DFREEINK_MURPHY_GRAY=1</Code> adds an opt-in <strong>four-level gray</strong> bank: gray
+        pixels are drawn black and then lifted by one short net-zero nudge. CHSC6x touch, a PWM frontlight, an ES8388-compatible I2S audio
         codec (driven by <A href="/docs/lib-audio">AudioManager</A>) and a battery ADC on GPIO9 (read
         through <A href="/docs/lib-battery">BatteryMonitor</A>) round out the board.
       </P>
@@ -148,12 +152,15 @@ export default function Devices() {
         power-latch chip, so all navigation is <strong>GT911 touch</strong> (tap zones and gestures are
         firmware policy), and power-off pulses a GPIO rather than releasing a latch. A BM8563 RTC (whose
         alarm line wakes the latch), an ADC battery read and a LEDC buzzer round it out; the on-board
-        BMI270 IMU isn't a supported <Code>ImuType</Code> yet, so it's left out of the profile.
+        BMI270 IMU isn't wired into this profile yet.
       </P>
       <P>
         The <strong>Sticky</strong> (Seeed) reuses the X4-class <strong>SSD1677</strong> driver for
         its 3.97″ 800×480 B/W panel (its 24-pin FPC needs vendor full/fast update sequences and border
-        tracking, supplied as driver config), with GT911 touch. Beyond the display it carries a whole
+        tracking, supplied as driver config), with GT911 touch. <strong>Newer units carry an
+        SSD2677</strong> instead: the driver detects it at boot and runs it from the panel's OTP
+        waveforms, adding <strong>four-level grayscale</strong> for images (absolute planes, no base
+        pass) and a one-pass text anti-aliasing overlay on reader pages. Beyond the display it carries a whole
         peripheral suite, each behind its own opt-in library: a <strong>PDM microphone</strong>{' '}
         (<A href="/docs/lib-mic">Microphone</A>), a <strong>PCF8563 RTC</strong>{' '}
         (<A href="/docs/lib-rtc">Rtc</A>), an <strong>SHT40</strong> temperature/humidity sensor{' '}
@@ -172,11 +179,38 @@ export default function Devices() {
         The <strong>EEGO Reader A4</strong> (<Code>-DFREEINK_DEVICE_EEGO_A4</Code>) is an ESP32-S3 reader
         on a 768×552 4-level-gray <strong>UC8279C</strong> panel — a KW-family sibling of the UC8279 X4
         driver — with a <strong>GSLX680</strong> capacitive digitizer (its calibration firmware is
-        uploaded at boot). Its standout is the frontlight: rather than PWM, it drives an{' '}
+        uploaded by a background task at boot, and it reports multi-touch contacts). Its standout is the
+        frontlight: rather than PWM, it drives an{' '}
         <strong>LM3630A over I²C</strong> for warm/cool control, and the backlight is optional per unit,
-        so <A href="/docs/lib-frontlight">FrontlightManager</A> probes for it at runtime. A PCF8563 RTC,
-        an ADC battery read and a dedicated SPI SD bus complete it; the profile is reverse-engineered from
-        stock firmware and still pending hardware validation.
+        so <A href="/docs/lib-frontlight">FrontlightManager</A> probes for it at runtime and also honors
+        the stock firmware's list of unlit units (matched by the factory UID,{' '}
+        <Code>readEegoA4Uid()</Code>). Battery state comes from a <strong>CW2015</strong> fuel gauge where
+        one answers on the I²C bus, with the ADC pin as the fallback. A PCF8563 RTC and a dedicated SPI SD
+        bus complete it.
+      </P>
+      <P>
+        The A4's driver follows the stock firmware's refresh model. Anti-aliased book pages use its
+        reader <strong>"Gray3"</strong> path: the B/W base and its gray mask go out as one frame in a
+        single refresh, with white, one gray and black (<Code>setOverlayFullTone(true)</Code> asks for
+        both gray levels at the cost of a short second pass). Full images run the stock four-gray
+        waveform after a pre-clear. The panel stays powered between page turns and{' '}
+        <Code>controllerIdle()</Code> powers it off 500&nbsp;ms after the last refresh, keeping controller
+        RAM so the next paint is still a differential update. A host can also run its own work while a
+        page-turn waveform drives the panel through <Code>setRefreshIdleHook()</Code> (see{' '}
+        <A href="/docs/lib-display">EInkDisplay</A>). Parts of the profile are validated on retail units;
+        multi-finger reports and the CW2015 upload path still need checking on hardware.
+      </P>
+      <P>
+        The <strong>Seeed reTerminal E1001</strong> (<Code>-DFREEINK_DEVICE_E1001</Code>) is an ESP32-S3
+        board (8&nbsp;MB PSRAM, 32&nbsp;MB flash) behind a 7.5″ 800×480 B/W panel with a{' '}
+        <strong>UC8179</strong> controller. It gets its own compact <Code>Uc8179E1001Driver</Code> rather
+        than a config for the X4-family UC8179 driver: a full refresh (about 1.6&nbsp;s) uses the panel's
+        OTP waveform, and a fast refresh finds the changed rows and columns and updates only that window
+        (about 870&nbsp;ms; <Code>uc8179E1001SetFastWaveform(true)</Code> loads a shorter register
+        waveform at about 770&nbsp;ms that can leave faint traces). It is single-buffer and B/W only.
+        Three keys handle navigation (no touch, no frontlight), with an SPI MicroSD that shares the
+        display bus, a PCF8563 RTC and an ADC battery read. The pinout was confirmed on retail units and
+        runs in shipping firmware. The on-board SHT40 and the charger aren't wired into the SDK yet.
       </P>
       <P>
         The <strong>Waveshare ESP32-S3-ePaper-3.97</strong> (<Code>-DFREEINK_DEVICE_WS397</Code>) runs the
@@ -211,9 +245,13 @@ export default function Devices() {
         reader whose controller is resolved at boot: the driver probes the panel and selects{' '}
         <strong>SSD1677</strong> or, for the SE0400NQW47 glass, <strong>SSD2677</strong>, each with its own
         custom LUTs, over the same 800×480 panel with 4-level grayscale. It carries a Parade TMA525C
-        capacitive digitizer (with a deep-sleep power-down sequence), a dual warm/cool <strong>I²C</strong> frontlight
+        capacitive digitizer (with a deep-sleep power-down sequence, and multi-touch when the panel's
+        GET_SYSINFO confirms at least two contacts), a dual warm/cool <strong>I²C</strong> frontlight
         (PiccoDualLed), an ADC battery read paired with an <strong>SGM41562</strong> charger IC, a PCF8563
-        RTC and a QMI8658 IMU on the shared bus, and 4-bit SDMMC storage. The profile is reverse-engineered
+        RTC and a QMI8658 IMU on the shared bus, and 4-bit SDMMC storage. Reader pages get one-pass text
+        anti-aliasing with separate UI and reader waveforms (<Code>setReaderRefresh()</Code>), and{' '}
+        <Code>powerOffBetweenFrames()</Code> powers down the panel's analog circuitry between pages
+        without losing controller RAM. The profile is reverse-engineered
         from retail firmware and still pending hardware validation — touch coordinate offsets and the
         panel orientation in particular.
       </P>
@@ -313,7 +351,9 @@ export default function Devices() {
           home key is surfaced via <Code>wasHomeKeyPressed()</Code>. On the button-less PaperS3 it's the{' '}
           <em>only</em> input, so paging and navigation come entirely from tap zones and gestures. GT911
           also reports up to four simultaneous contacts, so it backs the{' '}
-          <A href="/docs/lib-input">multi-touch pinch / spread / rotation gestures</A>.
+          <A href="/docs/lib-input">multi-touch pinch / spread / rotation gestures</A>. Building with{' '}
+          <Code>-DFREEINK_GT911_INT_WAKE=1</Code> puts its INT line in a level-hold mode so a touch can
+          wake the host from light sleep.
         </Li>
         <Li>
           <strong>FT6336 / FT6336U</strong> (M5 Paper Mono, Murphy M4) — register-compatible with the
@@ -322,7 +362,8 @@ export default function Devices() {
         </Li>
         <Li>
           <strong>GSLX680</strong> (EEGO A4) — a Silead digitizer whose calibration firmware the SDK
-          uploads at boot; it reports panel-native coordinates and carries a capacitive home key.
+          uploads at boot (in a background task, so startup isn't held up); it reports panel-native
+          coordinates, multi-touch contacts, and carries a capacitive home key.
         </Li>
         <Li>
           <strong>CST816S</strong> (Metalio E-Ink 4) — a single-touch controller on the shared sensor
@@ -330,7 +371,8 @@ export default function Devices() {
         </Li>
         <Li>
           <strong>Parade TMA525C</strong> (Boox Picco, PIP protocol) — with a deep-sleep power-down
-          command sequence so touch-to-wake survives sleep without back-powering the panel.
+          command sequence so touch-to-wake survives sleep without back-powering the panel. It reports
+          stable contact IDs, and multi-touch on panels whose GET_SYSINFO confirms it.
         </Li>
       </Ul>
       <P>

@@ -10,6 +10,7 @@ Hardware-independent C++ firmware SDK for e-paper readers. Source: [github.com/F
 - [Quickstart](https://freeink.org/docs/quickstart): Drive an e-paper panel with FreeInk in a few minutes.
 - [Sticky reader starter](https://freeink.org/docs/sticky): Build a minimal EPUB reader: All Books list, paged reader, and edge gestures.
 - [PlatformIO setup](https://freeink.org/docs/installation): Add the FreeInk libraries to a PlatformIO project.
+- [ESP-IDF component](https://freeink.org/docs/esp-idf): Build the display and FreeInkUI as an ESP-IDF component, without arduino-esp32.
 
 ## Concepts
 
@@ -22,7 +23,7 @@ Hardware-independent C++ firmware SDK for e-paper readers. Source: [github.com/F
 - [Libraries overview](https://freeink.org/docs/api): Reference for the FreeInk libraries: APIs, defaults and build flags.
 - [EInkDisplay](https://freeink.org/docs/lib-display): The display facade: framebuffer, geometry, refresh and grayscale.
 - [InputManager](https://freeink.org/docs/lib-input): Buttons and capacitive touch behind one object.
-- [BatteryMonitor](https://freeink.org/docs/lib-battery): ADC, BQ27220 I²C fuel gauge, or M5PM1 PMIC — one API.
+- [BatteryMonitor](https://freeink.org/docs/lib-battery): ADC, I²C fuel gauge, or PMIC — one API.
 - [SDCardManager](https://freeink.org/docs/lib-sd): SdFat-over-SPI or native 4-bit SDMMC, one API.
 - [FrontlightManager](https://freeink.org/docs/lib-frontlight): PWM frontlight with warm/cool control.
 - [AudioManager](https://freeink.org/docs/lib-audio): WAV playback through an I2S codec (Murphy M3 ES8388, M5 PaperColor ES8311).
@@ -44,6 +45,7 @@ Hardware-independent C++ firmware SDK for e-paper readers. Source: [github.com/F
 - [FreeInkUI](https://freeink.org/docs/lib-ui): Optional immediate-mode UI framework for e-paper.
 - [Component gallery](https://freeink.org/docs/lib-ui-components): Prebuilt FreeInkUI components, previewed from the real 1-bit renders.
 - [Icons](https://freeink.org/docs/lib-icons): freeink::Icon format, vendored Lucide set, and a generator.
+- [ProgressiveJpeg](https://freeink.org/docs/lib-jpeg): Full-resolution grayscale decode of progressive JPEGs, with the store in PSRAM.
 - [FreeInkBook](https://freeink.org/docs/lib-book): A complete EPUB reading engine: layout, cache, fonts, international text.
 
 ## Guides

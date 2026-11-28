@@ -14,7 +14,7 @@ export default function BuildComposition() {
         <Code>-DFREEINK_DEVICE_&lt;NAME&gt;</Code> declares which hardware the binary supports. Each
         device pulls in its panel driver, adds its board profile to the runtime registry, and turns on
         its default capabilities. You can compose any set that shares an MCU family — a build targets
-        exactly one of ESP32-C3, ESP32-S3 or classic ESP32, and mixing families is a compile error.
+        exactly one of ESP32-C3, ESP32-C61, ESP32-S3 or classic ESP32, and mixing families is a compile error.
       </P>
       <Table
         head={['Pass', 'Result']}
@@ -24,12 +24,13 @@ export default function BuildComposition() {
             <Code key="b">-DFREEINK_DEVICE_X3 -DFREEINK_DEVICE_X4</Code>,
             <>X3 and X4 in one C3 binary, runtime-selected via <Code>setDisplayX3()</Code></>,
           ],
-          [<Code key="c">-DFREEINK_DEVICE_DELINK</Code>, 'Silkscreen (S3, SSD1677 + frontlight)'],
+          [<Code key="c">-DFREEINK_DEVICE_SILKSCREEN</Code>, <>Silkscreen (S3, SSD1677 + frontlight; the old <Code>FREEINK_DEVICE_DELINK</Code> still works)</>],
           [<Code key="d">-DFREEINK_DEVICE_M5</Code>, 'M5 PaperColor (S3, ED2208 + color)'],
           [<Code key="e">-DFREEINK_DEVICE_MURPHY</Code>, 'Murphy M3 (S3, UC8253 + touch + frontlight)'],
           [<Code key="g">-DFREEINK_DEVICE_LILYGO</Code>, 'LilyGo T5 S3 (S3, ED047TC1 raw-parallel EPD via LovyanGFX)'],
           [<Code key="h">-DFREEINK_DEVICE_M5PAPER</Code>, 'M5Paper v1.1 (classic ESP32, IT8951E + GT911 touch)'],
-          [<Code key="s">-DFREEINK_DEVICE_STICKY</Code>, 'Sticky (S3, SSD1677 800×480 + GT911 touch + PDM mic + sensor suite)'],
+          [<Code key="s">-DFREEINK_DEVICE_STICKY</Code>, 'Sticky (S3, SSD1677 or SSD2677 800×480 + GT911 touch + PDM mic + sensor suite)'],
+          [<Code key="e1">-DFREEINK_DEVICE_E1001</Code>, 'Seeed reTerminal E1001 (S3, UC8179 7.5″ 800×480, 3 keys)'],
           [<em key="f">(none)</em>, <><strong>compile error</strong> — a build must select at least one device</>],
         ]}
       />
@@ -64,7 +65,7 @@ export default function BuildComposition() {
           [<Code key="mic">FREEINK_CAP_MIC</Code>, 'PDM microphone capture (Microphone)', 'on for Sticky'],
           [<Code key="rtc">FREEINK_CAP_RTC</Code>, 'real-time clock (Rtc: PCF8563 / DS3231)', 'on for X3 and Sticky'],
           [<Code key="th">FREEINK_CAP_TEMP_HUMIDITY</Code>, 'SHT40 temperature + humidity (EnvironmentSensor)', 'on for Sticky'],
-          [<Code key="imu">FREEINK_CAP_IMU</Code>, '6-axis IMU (Imu: LSM6DS3TR-C / QMI8658)', 'on for X3 and Sticky'],
+          [<Code key="imu">FREEINK_CAP_IMU</Code>, '6-axis IMU (Imu: LSM6DS3TR-C / QMI8658 / BMI270)', 'on for X3 and Sticky'],
           [<Code key="e">FREEINK_CAP_NET_TLS13</Code>, <>wolfSSL TLS 1.3 (≡ <Code>FREEINK_NET_WOLFSSL</Code>)</>, 'off'],
           [<Code key="ble">FREEINK_CAP_BLE_HID_HOST</Code>, <>BLE HID host (<A href="/docs/lib-ble">BleKeyboardHost</A>; add a NimBLE <Code>lib_dep</Code>, ESP32-C3/S3 only)</>, 'off'],
         ]}
@@ -100,7 +101,7 @@ export default function BuildComposition() {
           ],
           [
             <Code key="fb">-DFREEINK_FB_PSRAM=1</Code>,
-            <>place the facade framebuffer(s) in PSRAM heap (<Code>MALLOC_CAP_SPIRAM</Code>, allocated in <Code>begin()</Code>) instead of static DRAM <Code>.bss</Code>; auto-on for M5Paper, off everywhere else. Needs <Code>-DBOARD_HAS_PSRAM</Code></>,
+            <>place the facade framebuffer(s) in PSRAM heap (<Code>MALLOC_CAP_SPIRAM</Code>, allocated in <Code>begin()</Code>) instead of static DRAM <Code>.bss</Code>; on by default for every build with PSRAM (<Code>-DBOARD_HAS_PSRAM</Code>), with a fallback to internal DRAM</>,
           ],
           [
             <Code key="d">-DFREEINK_NET_WOLFSSL=1</Code>,
@@ -129,14 +130,14 @@ export default function BuildComposition() {
       </P>
 
       <P>
-        <strong>Framebuffer placement.</strong> The facade's framebuffer(s) sit in static DRAM{' '}
-        <Code>.bss</Code> by default — fastest, and the panel sizes fit comfortably on the C3/S3 parts
-        (the largest, 960×540, is ~63 KB). M5Paper v1.1 is the exception: the classic ESP32 shares its
-        ~300 KB of DRAM with the IDF/WiFi stacks, so that 63 KB framebuffer overflows internal RAM.{' '}
-        <Code>FREEINK_FB_PSRAM</Code> defaults on there and heap-allocates the framebuffer in PSRAM
-        once, in <Code>begin()</Code>, with a DRAM fallback. DRAM is faster than cache-backed PSRAM and
-        the buffer is touched heavily during composition, so it stays off elsewhere — but any DRAM-tight
-        build (e.g. a feature-heavy LilyGo T5 S3) can opt in with <Code>-DFREEINK_FB_PSRAM=1</Code>.
+        <strong>Framebuffer placement.</strong> On boards without PSRAM the facade's framebuffer(s) sit in
+        static DRAM <Code>.bss</Code> (the largest panel, 960×540, is ~63 KB). On every build with PSRAM{' '}
+        (<Code>-DBOARD_HAS_PSRAM</Code>, and always on M5Paper v1.1, Paper Mono and Picco),{' '}
+        <Code>FREEINK_FB_PSRAM</Code> defaults on and heap-allocates the framebuffer in PSRAM once, in{' '}
+        <Code>begin()</Code>, falling back to internal DRAM when PSRAM is unavailable. That keeps
+        DRAM-tight builds from failing the allocation — M5Paper's 63 KB framebuffer doesn't fit in the
+        classic ESP32's internal DRAM alongside the firmware at all. Pass{' '}
+        <Code>-DFREEINK_FB_PSRAM=0</Code> to keep it in DRAM.
       </P>
 
       <Callout title="One binary, two devices">

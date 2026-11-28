@@ -5,6 +5,7 @@ import Overview from './pages/Overview.jsx'
 import Quickstart from './pages/Quickstart.jsx'
 import Sticky from './pages/Sticky.jsx'
 import Installation from './pages/Installation.jsx'
+import EspIdf from './pages/EspIdf.jsx'
 import Architecture from './pages/Architecture.jsx'
 import BuildComposition from './pages/BuildComposition.jsx'
 import Devices from './pages/Devices.jsx'
@@ -35,6 +36,7 @@ import XteinkDetect from './pages/libs/XteinkDetect.jsx'
 import FreeInkUI from './pages/libs/FreeInkUI.jsx'
 import Components from './pages/libs/Components.jsx'
 import Icons from './pages/libs/Icons.jsx'
+import ProgressiveJpeg from './pages/libs/ProgressiveJpeg.jsx'
 import FreeInkBook from './pages/libs/FreeInkBook.jsx'
 import RepositoryLayout from './pages/RepositoryLayout.jsx'
 
@@ -65,6 +67,12 @@ export const DOC_GROUPS = [
         title: 'PlatformIO setup',
         description: 'Add the FreeInk libraries to a PlatformIO project.',
         Content: Installation,
+      },
+      {
+        slug: 'esp-idf',
+        title: 'ESP-IDF component',
+        description: 'Build the display and FreeInkUI as an ESP-IDF component, without arduino-esp32.',
+        Content: EspIdf,
       },
     ],
   },
@@ -115,7 +123,7 @@ export const DOC_GROUPS = [
       {
         slug: 'lib-battery',
         title: 'BatteryMonitor',
-        description: 'ADC, BQ27220 I²C fuel gauge, or M5PM1 PMIC — one API.',
+        description: 'ADC, I²C fuel gauge, or PMIC — one API.',
         Content: BatteryMonitor,
       },
       {
@@ -243,6 +251,12 @@ export const DOC_GROUPS = [
         title: 'Icons',
         description: 'freeink::Icon format, vendored Lucide set, and a generator.',
         Content: Icons,
+      },
+      {
+        slug: 'lib-jpeg',
+        title: 'ProgressiveJpeg',
+        description: 'Full-resolution grayscale decode of progressive JPEGs, with the store in PSRAM.',
+        Content: ProgressiveJpeg,
       },
       {
         slug: 'lib-book',

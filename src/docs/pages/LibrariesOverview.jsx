@@ -4,7 +4,7 @@ import { Lead, P, A, Code } from '../prose.jsx'
 // Each library gets its own page; this is the index that links them all.
 const LIBS = [
   { slug: 'lib-display', name: 'EInkDisplay', blurb: 'The facade: framebuffer, geometry, refresh modes and grayscale.' },
-  { slug: 'lib-input', name: 'InputManager', blurb: 'Buttons plus capacitive touch (CHSC6x, GT911).' },
+  { slug: 'lib-input', name: 'InputManager', blurb: 'Buttons plus capacitive touch across six controllers, with multi-touch.' },
   { slug: 'lib-battery', name: 'BatteryMonitor', blurb: 'ADC, BQ27220 I²C fuel gauge, or M5PM1 PMIC — one API.' },
   { slug: 'lib-sd', name: 'SDCardManager', blurb: 'SdFat-over-SPI or native 4-bit SDMMC, one API.' },
   { slug: 'lib-frontlight', name: 'FrontlightManager', blurb: 'PWM frontlight with warm/cool control.' },
@@ -15,7 +15,7 @@ const LIBS = [
   { slug: 'lib-mic', name: 'Microphone', blurb: 'PDM microphone capture to 16-bit PCM.' },
   { slug: 'lib-rtc', name: 'Rtc', blurb: 'PCF8563 / DS3231 real-time clock over I²C.' },
   { slug: 'lib-env', name: 'EnvironmentSensor', blurb: 'SHT40 temperature + humidity over I²C.' },
-  { slug: 'lib-imu', name: 'Imu', blurb: 'LSM6DS3TR-C 6-axis accelerometer + gyroscope.' },
+  { slug: 'lib-imu', name: 'Imu', blurb: 'LSM6DS3TR-C / QMI8658 / BMI270 6-axis motion, or SC7A20H acceleration.' },
   { slug: 'lib-power', name: 'PowerManager', blurb: 'Portable deep-sleep wake-on-power-button.' },
   { slug: 'lib-memory', name: 'MemoryManager', blurb: 'On-demand RAM reclaim via priority-ordered cache sinks.' },
   { slug: 'lib-recovery', name: 'RecoveryBoot', blurb: 'Boot-time OTA recovery escape hatch (button combo).' },
@@ -27,6 +27,7 @@ const LIBS = [
   { slug: 'lib-ui', name: 'FreeInkUI', blurb: 'Optional immediate-mode UI framework for e-paper.' },
   { slug: 'lib-ui-components', name: 'Component gallery', blurb: 'Prebuilt components, previewed from the real 1-bit renders.' },
   { slug: 'lib-icons', name: 'Icons', blurb: 'freeink::Icon format, vendored Lucide set, and a generator.' },
+  { slug: 'lib-jpeg', name: 'ProgressiveJpeg', blurb: 'Full-resolution grayscale decode of progressive JPEGs.' },
   { slug: 'lib-book', name: 'FreeInkBook', blurb: 'A complete EPUB reading engine — layout, cache, fonts, i18n text.' },
 ]
 
